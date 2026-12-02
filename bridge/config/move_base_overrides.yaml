@@ -20,4 +20,8 @@ global_costmap:
     cost_scaling_factor: 3.0
 GlobalPlanner:
   allow_unknown: false
-  use_dijkstra: false   # A*: faster on large maps; paths are re-shaped by the bridge anyway
+  # Keep true. With A* (false) the search finds a way, but tracing the path back along the
+  # gradient often fails ("Failed to get a plan from potential when a legal potential was
+  # found"), depending only on where in its 5 cm cell the robot stands: 2026-12-02, all 36
+  # failed routes; offline on that map A* 52 %, Dijkstra 100 % of 1453 reachable pairs.
+  use_dijkstra: true

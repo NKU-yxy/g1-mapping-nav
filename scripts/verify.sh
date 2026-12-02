@@ -25,6 +25,12 @@ grep -Fxq /move_base <<<"$nodes" && ok "/move_base 在跑" || wn "/move_base 不
 echo "== 传感器"
 hz="$(timeout 5 rostopic hz /scan 2>/dev/null | awk '/average rate/{print $3; exit}')"
 [[ -n "$hz" ]] && ok "/scan ${hz} Hz" || ng "/scan 没有数据（雷达被别的进程占用？）"
+st="$(timeout 3 rostopic echo -n1 /obstacle_filter/status 2>/dev/null | sed -n 's/.*data: "\(.*\)"/\1/p')"
+case "$st" in
+    *'floor\": \"fit'*) ok "障碍筛选正常：$st" ;;
+    "") wn "障碍筛选没起（height_filter:=false 时正常）" ;;
+    *) wn "障碍筛选没有拟合出地面：$st" ;;
+esac
 timeout 3 rostopic echo -n1 /map_2d >/dev/null 2>&1 && ok "/map_2d 有地图" || ng "/map_2d 没有地图"
 
 echo "== 定位"

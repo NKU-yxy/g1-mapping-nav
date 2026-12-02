@@ -57,7 +57,7 @@ def main():
     session = options.session.resolve(strict=True)
     start, goal, path, length = load_plan(options.plan)
     plan_epoch = json.loads(options.plan.read_text()).get('origin_epoch')
-    max_seconds = min(60., 12. + 3. * length / .50)
+    max_seconds = min(60., 20. + 3. * length / .50)   # 20 s: turn, align, short last step
     max_displacement = length + .28
     latest = {}
     def on_state(msg):

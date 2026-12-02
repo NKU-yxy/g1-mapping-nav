@@ -24,4 +24,4 @@ costmap:
     cost_scaling_factor: 3.0
 planner:
   allow_unknown: false
-  use_dijkstra: false
+  use_dijkstra: true     # see move_base_overrides.yaml: A* loses paths it has found

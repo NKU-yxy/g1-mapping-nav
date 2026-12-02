@@ -45,15 +45,31 @@ class FollowerParams(object):
         self.goal_yaw_tol_rad = math.radians(10.0)
         self.align_enter_rad = math.radians(20.0)  # straight -> stop and re-align
         self.align_ok_rad = math.radians(12.0)     # after settling: go straight if within
-        # Stop turning early by the predicted coast: v004 coasted ~7.85 deg after
-        # stopping from 0.6 rad/s, i.e. ~0.23 s of the commanded rate.
-        self.turn_coast_s = 0.23
+        # Stop turning early by the predicted coast = turn_coast_s x the MEASURED yaw rate
+        # (2026-12-02, 59 turns: 0.16 s, scatter 2.4 deg). The commanded rate predicted
+        # 7.9 deg even when the body had hardly begun to turn, so small turns fell short.
+        self.turn_coast_s = 0.16
         self.turn_stop_margin_rad = math.radians(1.0)
         self.settle_s = 1.0           # zero speed between every motion change
         self.turn_wz = MAX_WZ         # v002 at 0.3 rad/s only twisted the waist
         self.wz_ramp = 1.2            # rad/s^2 up-ramp (0 -> 0.6 in 0.5 s)
         self.max_turn_s = 8.0         # a single in-place turn longer than this is abnormal
         self.max_straight_s = 6.0     # straight segments are cut and re-aligned (v2 plan)
+        # Final approach (last leg only): stop about approach_m before the goal, align to
+        # final_align_rad, walk the rest and stop early by the measured coast. Values from
+        # 117 stops on 2026-12-02: 0.31 +- 0.07 m after >= 0.5 s of walking, 0.27 +- 0.05 m
+        # after less; a min_pulse_s command moves 0.21 +- 0.03 m, shorter ones are random.
+        self.approach_m = 0.42
+        self.coast_m = 0.31
+        self.coast_short_m = 0.27
+        self.min_pulse_s = 0.2
+        self.final_align_rad = math.radians(5.0)
+        self.final_align_tries = 3    # then align_ok_rad is good enough
+        # One more step only where it helps: the smallest step is ~0.21 m, and turning
+        # round shifts the robot by up to 0.35 m, so a small overshoot is left alone.
+        self.retry_ahead_m = 0.13
+        self.retry_behind_m = 0.18
+        self.max_corrections = 2
         for key, value in kw.items():
             if not hasattr(self, key):
                 raise KeyError("unknown follower parameter " + key)
@@ -68,13 +84,21 @@ class PathFollower(object):
         self.reset()
 
     def reset(self, goal_tol=None, yaw_tol=None, lookahead=None):
-        """Per-leg tolerances (the Navigator uses tighter ones before a stair passage)."""
+        """Per-leg tolerances (the Navigator uses tighter ones before a stair passage).
+
+        No goal_tol = the real goal: final approach (see FollowerParams.approach_m).
+        """
+        self.precise = goal_tol is None
         self.goal_tol = self.p.goal_tol_m if goal_tol is None else float(goal_tol)
         self.yaw_tol = self.p.goal_yaw_tol_rad if yaw_tol is None else float(yaw_tol)
         self.lookahead = self.p.lookahead_m if lookahead is None else float(lookahead)
         self.state = "IDLE"
         self.state_at = None
         self.final = False      # reached the goal position; only the goal yaw is left
+        self.run_in = False     # final approach: heading straight for the goal
+        self.align_tries = 0
+        self.corrections = 0    # extra steps taken from inside goal_tol
+        self.yaw_hist = []      # (t, yaw) of the last 0.3 s
         self.turn_sign = 0.0
         self.wz_cmd = 0.0
         self.turns = 0
@@ -105,12 +129,29 @@ class PathFollower(object):
             travelled += seg
         return path[-1]
 
+    @staticmethod
+    def path_left(pose, path):
+        """Length from the closest path point to the end."""
+        best = min(range(len(path)), key=lambda i: _hypot(pose[0], pose[1], path[i][0], path[i][1]))
+        return sum(_hypot(a[0], a[1], b[0], b[1]) for a, b in zip(path[best:], path[best + 1:]))
+
+    def _yaw_rate(self, now, yaw):
+        """Measured yaw rate (rad/s) over the last 0.3 s, None until there is enough history."""
+        self.yaw_hist = [(t, a) for t, a in self.yaw_hist if 0.0 <= now - t <= 0.31] + [(now, yaw)]
+        if len(self.yaw_hist) < 4 or now - self.yaw_hist[0][0] < 0.14:
+            return None
+        rel = [(t - now, wrap(a - yaw)) for t, a in self.yaw_hist]
+        mt = sum(t for t, _a in rel) / len(rel)
+        ma = sum(a for _t, a in rel) / len(rel)
+        den = sum((t - mt) ** 2 for t, _a in rel)
+        return sum((t - mt) * (a - ma) for t, a in rel) / den
+
     def heading_error(self, pose, path, goal):
         if self.final:
             if goal[2] is None:
                 return 0.0
             return wrap(goal[2] - pose[2])
-        cx, cy = self.carrot(pose, path)
+        cx, cy = (goal[0], goal[1]) if self.run_in else self.carrot(pose, path)
         if _hypot(pose[0], pose[1], cx, cy) < 0.05:
             return 0.0
         return wrap(math.atan2(cy - pose[1], cx - pose[0]) - pose[2])
@@ -130,19 +171,38 @@ class PathFollower(object):
             return 0.0, 0.0, "no_path"
         if self.state == "IDLE":
             self._enter("SETTLE", now)
+        p = self.p
+        rate = self._yaw_rate(now, pose[2])
         dist = _hypot(pose[0], pose[1], goal[0], goal[1])
-        if not self.final and dist <= self.goal_tol:
+        if self.precise and not self.final:
+            near = p.approach_m + p.coast_m
+            if not self.run_in and (dist <= self.goal_tol or (
+                    dist <= near and self.path_left(pose, path) <= 1.15 * dist + 0.05)):
+                # Close, and the rest of the path is a straight line (no corner to cut).
+                self.run_in, self.align_tries = True, 0
+                if self.state == "STRAIGHT":
+                    self._enter("SETTLE", now)
+                    return 0.0, 0.0, "approach_stop"
+            elif self.run_in and dist > near + 0.4:
+                self.run_in = False        # carried away: follow the path again
+        elif not self.final and dist <= self.goal_tol:
             self.final = True
             if self.state != "SETTLE":
                 self._enter("SETTLE", now)
         err = self.heading_error(pose, path, goal)
         self.last_error = err
-        p = self.p
 
         if self.state == "STRAIGHT":
             if not forward_clear:
                 self._enter("SETTLE", now)
                 return 0.0, 0.0, "blocked_forward"
+            if self.run_in and not self.final:
+                walked = now - self.state_at
+                coast = p.coast_m if walked >= 0.5 else p.coast_short_m
+                if (walked >= p.min_pulse_s - 1e-6 and dist * math.cos(err) <= coast) or walked > p.max_straight_s:
+                    self._enter("SETTLE", now)
+                    return 0.0, 0.0, "run_in_stop"
+                return FORWARD_MPS, 0.0, "straight"
             if abs(err) > p.align_enter_rad:
                 self._enter("SETTLE", now)
                 return 0.0, 0.0, "drifted_realign"
@@ -155,7 +215,8 @@ class PathFollower(object):
             if not turn_clear:
                 self._enter("SETTLE", now)
                 return 0.0, 0.0, "blocked_turn"
-            stop_band = p.turn_coast_s * self.wz_cmd + p.turn_stop_margin_rad
+            rate = self.wz_cmd if rate is None else min(max(rate * self.turn_sign, 0.0), 1.0)
+            stop_band = p.turn_coast_s * rate + p.turn_stop_margin_rad
             if (abs(err) <= stop_band or math.copysign(1.0, err) != self.turn_sign
                     or now - self.state_at > p.max_turn_s):
                 why = "turn_timeout" if now - self.state_at > p.max_turn_s else "turn_done"
@@ -167,6 +228,11 @@ class PathFollower(object):
         # SETTLE: zero for settle_s, then decide the next motion.
         if now - self.state_at < p.settle_s:
             return 0.0, 0.0, "settle"
+        if self.run_in and not self.final:
+            if dist > self.goal_tol or self._worth_a_step(dist, err, forward_clear, turn_clear):
+                return self._run_in(now, dist, err, forward_clear, turn_clear)
+            self.final = True
+            err = self.last_error = self.heading_error(pose, path, goal)
         if self.final:
             if goal[2] is None or abs(err) <= self.yaw_tol:
                 self._enter("DONE", now)
@@ -176,6 +242,31 @@ class PathFollower(object):
             return self._start_turn(now, err, turn_clear)
         if not forward_clear:
             return 0.0, 0.0, "blocked_forward"
+        self.straights += 1
+        self._enter("STRAIGHT", now)
+        return FORWARD_MPS, 0.0, "straight"
+
+    def _worth_a_step(self, dist, err, forward_clear, turn_clear):
+        """Standing inside goal_tol: would one more step bring the robot closer?"""
+        p = self.p
+        if self.corrections >= p.max_corrections:
+            return False
+        if dist <= (p.retry_ahead_m if abs(err) <= math.radians(60.0) else p.retry_behind_m):
+            return False
+        return forward_clear if abs(err) <= p.align_ok_rad else turn_clear
+
+    def _run_in(self, now, dist, err, forward_clear, turn_clear):
+        p = self.p
+        tol = p.final_align_rad if self.align_tries < p.final_align_tries else p.align_ok_rad
+        if abs(err) > tol and (turn_clear or abs(err) > p.align_ok_rad):
+            if turn_clear:
+                self.align_tries += 1
+            return self._start_turn(now, err, turn_clear)
+        if not forward_clear:
+            return 0.0, 0.0, "blocked_forward"
+        if dist <= self.goal_tol:
+            self.corrections += 1
+        self.align_tries = 0
         self.straights += 1
         self._enter("STRAIGHT", now)
         return FORWARD_MPS, 0.0, "straight"
@@ -262,28 +353,38 @@ class Clearance(object):
     """Scan points (x, y) in the robot frame. NOT the A1 safety brake of the v2 plan.
 
     The inverted MID-360 has an estimated ~0.9 m near-ground blind ring, and the
-    WK scan keeps only -1.0..+0.15 m around the lidar height, so low obstacles
-    close to the feet are invisible. Self hits (arms) are ignored inside self_r.
+    scan holds only what obstacle_filter.py accepts (by height above the floor), so
+    things below 0.1 m are invisible. Self hits (arms) are ignored inside self_r.
 
     Forward check (only matters for walking straight), |y| <= half_width:
       no path_ahead (line/passage legs, TEB mode): 0 < x <= forward_m blocks.
       with path_ahead (plan legs, robot frame):
         0 < x <= stop_m                 blocks always (stopping distance);
         stop_m < x <= forward_far_m     blocks only within half_width of the
-                                        planned path ahead.
+                                        planned path ahead, and only as far as the
+                                        path goes plus goal_margin_m: the wall behind
+                                        the goal is not in the way.
     Why along the path: a person walking towards the robot closes at ~1.7 m/s,
     so 1.0 m is used up by scan + bridge + Hiking slow-down; but a heading box
     of 1.0-1.5 m also sees the wall behind a corridor corner while the path
     still turns away from it, and then holds zero there for good (the follower
     only turns for errors above align_ok). Sim: 1.2 m corridor corner, heading
     box 1.0 m -> 9/10 seeds stuck.
+    Near a goal (2026-12-02): the goal margin, and goal_half_width_m within goal_near_m of
+    the goal, let the robot reach goals 0.40-0.50 m from a wall (MAP_301 grid, see
+    tests/test_near_wall.py). NOT narrower along the whole path: a detour then passes a
+    corner so close that the robot ends up inside turn_r_m and can never turn again
+    (tests/test_patrol_core.py, blocked aisle). The 0.6 m stopping distance is unchanged.
     """
 
     # turn_r 0.4: G1 hands hang ~0.25-0.3 m from the body axis. 0.5 trapped the
     # robot beside anything a detour passes at 0.5 m (it could never re-align).
     def __init__(self, forward_m=1.0, half_width_m=0.35, turn_r_m=0.4, self_r_m=0.3,
-                 stop_m=0.6, forward_far_m=1.5):
+                 stop_m=0.6, forward_far_m=1.5, goal_margin_m=0.15, goal_near_m=1.0,
+                 goal_half_width_m=0.30):
         self.forward_m, self.half_width_m = float(forward_m), float(half_width_m)
+        self.goal_margin_m, self.goal_near_m = float(goal_margin_m), float(goal_near_m)
+        self.goal_half_width_m = float(goal_half_width_m)
         self.turn_r_m, self.self_r_m = float(turn_r_m), float(self_r_m)
         self.stop_m = float(stop_m)
         self.forward_far_m = max(float(forward_far_m), self.stop_m)
@@ -293,6 +394,15 @@ class Clearance(object):
         half_width = self.half_width_m if half_width is None else half_width
         turn_clear, nearest = True, None
         block = None
+        far = self.forward_far_m
+        if path_ahead:
+            # Length still to walk. path_in_robot() returns more than forward_far_m of a
+            # longer path, so this only bites near the end of the path (the goal).
+            left = math.hypot(*path_ahead[0]) + sum(_hypot(a[0], a[1], b[0], b[1])
+                                                    for a, b in zip(path_ahead, path_ahead[1:]))
+            far = min(far, left + self.goal_margin_m)
+            if left <= self.goal_near_m:
+                half_width = min(half_width, self.goal_half_width_m)
         for x, y in points:
             r = math.hypot(x, y)
             if not math.isfinite(r) or r < self.self_r_m:
@@ -308,7 +418,7 @@ class Clearance(object):
                     block = "near"
             elif x <= self.stop_m:
                 block = "stop"
-            elif (block is None and x <= self.forward_far_m
+            elif (block is None and x <= far
                   and _dist_to_polyline(x, y, path_ahead) <= half_width):
                 block = "path"
         self.block = block

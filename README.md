@@ -169,12 +169,13 @@ python3 bridge/tools/relocalize_saved_pose.py ~/wk_maps/my_room
 
 | 想改什么 | 看哪里 | 怎么验证 |
 |---|---|---|
-| 行走速度、转向、到点精度 | `bridge/hiking_nav_core.py` 的 `FORWARD_MPS`、`MAX_WZ`、`FollowerParams` | `test_bridge_core.py` |
-| 停障距离、绕行规则 | 同文件的 `Clearance`、`NavParams` | `test_navigator.py`、`test_detour_semantics.py` |
+| 行走速度、转向、到点精度 | `bridge/hiking_nav_core.py` 的 `FORWARD_MPS`、`MAX_WZ`、`FollowerParams` | `test_bridge_core.py`、`test_final_approach.py` |
+| 停障距离、绕行规则 | 同文件的 `Clearance`、`NavParams` | `test_navigator.py`、`test_near_wall.py`、`test_detour_semantics.py` |
 | 什么情况算定位不可信 | 同文件的 `HealthMonitor` | `test_loc_suspect.py` |
 | 巡检顺序、停留、播报 | `bridge/patrol_core.py`，路线示例在 `bridge/config/` | `test_patrol_core.py` |
 | 规划器参数、安全边距 | `bridge/config/*.yaml` | 影子模式 |
-| 地面和障碍的区分 | `console/pc2/ground_filter.py` | 控制台里对比两种雷达图层 |
+| 多高、多大才算障碍 | `bridge/obstacle_filter.py` 的 `FilterParams` | `test_obstacle_filter.py` |
+| 控制台里地面和障碍的区分 | `console/pc2/ground_filter.py` | 控制台里对比两种雷达图层 |
 | 控制台界面 | `console/pc2/index.html`、`cloud3d.js` | 离线打开预览，刷新即可 |
 | 地图导入、SSH 连接 | `console/desktop/` | `console/tests/test_desktop.py` |
 | 雷达安装方式、机器人 IP | `bridge/config/MID360*.json`、`bridge/launch/` | `scripts/verify.sh` |
@@ -219,7 +220,7 @@ cd .. && python3 console/tests/test_desktop.py
 | 项目 | 结果 |
 |---|---|
 | 到达 | 11 个，到点误差中位数 0.15 m，最大 0.33 m |
-| 规划失败 | 9 个，多因机器人贴近障碍，起点被判为不可通行 |
+| 规划失败 | 9 个，很可能是 A* 规划器回溯路径失败（后一次实跑的 36 次失败都是它），已改用 Dijkstra |
 | 其他 | 3 个：转身反复超时、中途换了目标、走近后定位被标为可疑，各 1 个 |
 | 定位 | 没有单次超过 0.3 m 的跳变，ICP 修正量平均 7 mm。有 1 次在速度指令为零时位姿移动了约 0.3 m，触发“定位可疑”保护，机器人保持停止，原因未确认 |
 | 总行走距离 | 11.14 m |
@@ -227,6 +228,7 @@ cd .. && python3 console/tests/test_desktop.py
 请注意：
 
 - 本仓库由那次的机载代码整理而来，去掉了场地数据，路径改为可配置。离线测试通过，但**整理后的版本和安装脚本还没有重新上机**，首次使用请从影子模式开始。
+- 那次测试之后又改了规划器、障碍判断和终点对准（[踩坑记录](docs/field-notes.md)第 4 节），**只做过离线测试和仿真，还没有上机**。
 - 没有系统测试过：楼梯、无人值守巡检、重复到点精度、拥挤环境。
 
 遇到问题先看[现场踩坑记录](docs/field-notes.md)。

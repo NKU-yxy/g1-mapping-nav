@@ -108,6 +108,8 @@ class Bridge(object):
         self.last_offer = None
         self.scan_points, self.scan_at, self.scan_frame = [], None, None
         self.high_points, self.high_at = [], None
+        self.filter_status = None          # last /obstacle_filter/status (None: plain scan)
+        self._scan_logged_at, self._scan_logged_block = None, False
         self.cmd_vel, self.cmd_vel_at = (0.0, 0.0), None
         self.reloc_ok, self.reloc_at = None, None
         self.clock_offset = None
@@ -141,6 +143,7 @@ class Bridge(object):
         # the line to a passage entry and inside the passage.
         rospy.Subscriber(g("~scan_high_topic", "/scan_high"), LaserScan,
                          lambda m: self._on_scan(m, high=True), queue_size=1)
+        rospy.Subscriber("/obstacle_filter/status", String, self._on_filter_status, queue_size=1)
         if self.loc_check == "icp":
             rospy.Subscriber(g("~icp_topic", "/localizer/icp_status"), String, self._on_icp, queue_size=5)
         if self.mode == "cmd_vel":
@@ -192,6 +195,26 @@ class Bridge(object):
     def _on_icp(self, msg):
         with self.lock:
             self.icp.on_status(time.monotonic(), msg.data)
+
+    def _on_filter_status(self, msg):
+        try:
+            self.filter_status = json.loads(msg.data)
+        except ValueError:
+            pass
+
+    def _log_scan(self, now, points, scan_at, pose, why, blocked, active):
+        """What the avoidance saw: 2 Hz with a goal, every 5 s without, and at once when a
+        block starts. Points within 3 m in the robot frame, centimetres: [x0, y0, x1, y1, ...]."""
+        started = blocked and not self._scan_logged_block
+        self._scan_logged_block = blocked
+        period = 0.5 if active else 5.0
+        if scan_at is None or (not started and self._scan_logged_at is not None
+                               and now - self._scan_logged_at < period):
+            return
+        self._scan_logged_at = now
+        cm = [int(round(100.0 * v)) for x, y in points if x * x + y * y <= 9.0 for v in (x, y)]
+        self._write({"event": "scan", "tick": self.encoder.seq, "why": why, "pose": pose,
+                     "scan_age": now - scan_at, "filter": self.filter_status, "xy_cm": cm})
 
     def _on_scan(self, msg, high=False):
         pts = []
@@ -486,6 +509,7 @@ class Bridge(object):
                   "clock_offset_s": self.clock_offset, "jumps": self.health.jumps,
                   "turns": turns, "straights": straights}
         self._write(record)
+        self._log_scan(now, points, scan_at, pose, why, not (fwd_clear and turn_clear), goal is not None)
         self.state_pub.publish(String(data=json.dumps(record, allow_nan=False, default=str)))
 
     def _send_unhealthy(self, why):

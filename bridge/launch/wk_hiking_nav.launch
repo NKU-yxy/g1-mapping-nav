@@ -16,6 +16,10 @@
   <!-- High scan band, metres relative to the lidar (z up in base_link). Lidar is
        ~1.2 m above the feet (estimate): -0.35..0.15 = ~0.85..1.35 m, i.e. people
        but not low stair risers within 1 m. -->
+  <!-- /scan: true = obstacle_filter.py (height above the floor, levelled);
+       false = WK's plain band in the body frame, raised from -1.0 m to -0.80 m
+       (~0.37 m above the floor) so a leaning torso does not see the floor. -->
+  <arg name="height_filter" default="true" />
   <arg name="high_min" default="-0.35" />
   <arg name="high_max" default="0.15" />
 
@@ -54,7 +58,16 @@
     <rosparam command="load" file="$(arg bridge_dir)/config/static_planner.yaml" />
   </node>
 
-  <include file="$(find pointcloud_to_laserscan)/launch/point_to_scan.launch" />
+  <!-- This directory is not a catkin package, so python runs as the launch-prefix of an
+       existing executable; the script ignores that extra argument. -->
+  <node if="$(arg height_filter)" pkg="pointcloud_to_laserscan" type="pointcloud_to_laserscan_node"
+        name="obstacle_filter" output="screen" respawn="true" respawn_delay="2"
+        launch-prefix="python3 -u '$(arg bridge_dir)/obstacle_filter_node.py'" />
+  <group unless="$(arg height_filter)">
+    <include file="$(find pointcloud_to_laserscan)/launch/point_to_scan.launch" />
+    <!-- After the include: later definitions win. -->
+    <param name="/pointcloud_to_laserscan/min_height" value="-0.80" />
+  </group>
   <node pkg="pointcloud_to_laserscan" type="pointcloud_to_laserscan_node" name="pointcloud_to_laserscan_high">
     <remap from="cloud_in" to="/base_link_cloud" />
     <remap from="scan" to="/scan_high" />

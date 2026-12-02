@@ -144,7 +144,13 @@ class PassableBoxTests(unittest.TestCase):
               % (worst_err, worst_dev))
 
     def test_forward_zones_still_stop_the_robot_during_a_detour(self):
-        """A person steps onto the detour path 1.25 m ahead while the robot walks it."""
+        """A person steps onto the detour path 1.25 m ahead while the robot walks it.
+
+        In front (within the forward zone's half width): zero within 0.5 s. Where the path
+        curves away from the walking direction the person can be beside the robot instead
+        (about 1 seed in 100): then it need not stop, but must keep 0.6 m away.
+        """
+        in_front = 0
         for seed in SEEDS:
             with self.subTest(seed=seed):
                 run = Run(self, self.grid, WIDE, seed, world=[self.box(seed)])
@@ -156,13 +162,23 @@ class PassableBoxTests(unittest.TestCase):
                         x, y = point_ahead(nav.path, rec["pose"], 1.25)
                         run.dynamic.append(Disc(x, y))
                         state["spawned"] = rec["t"]
+                        px, py, a = rec["pose"]
+                        state["side"] = abs(math.cos(a) * (y - py) - math.sin(a) * (x - px))
+                        state["gap"] = float("inf")
                     elif state["spawned"] is not None:
                         if state["stopped"] is None and rec["why"].startswith("blocked_forward"):
                             state["stopped"] = (rec["t"], rec["fwd_block"], nav.detour_active)
+                        if run.dynamic:
+                            state["gap"] = min(state["gap"], run.dynamic[0].dist(sim.x, sim.y))
                         if run.dynamic and rec["t"] - state["spawned"] >= 2.0:
                             run.dynamic.clear()
                 trace = run.drive(180.0, on_tick=on_tick)
                 self.assertIsNotNone(state["spawned"], "never walked a detour")
+                self.assertGreaterEqual(state["gap"], 0.6)
+                if state["side"] > run.sim.clearance.half_width_m and state["stopped"] is None:
+                    self.assertEqual(trace[-1]["why"], "arrived")
+                    continue
+                in_front += 1
                 self.assertIsNotNone(state["stopped"], "did not stop for the person on the detour")
                 t_stop, block, detouring = state["stopped"]
                 self.assertTrue(detouring)
@@ -170,6 +186,7 @@ class PassableBoxTests(unittest.TestCase):
                 self.assertLess(t_stop - state["spawned"], 0.5)     # next scan + one tick
                 self.assertEqual(trace[-1]["why"], "arrived")
                 self.assertLessEqual(run.true_error(), ARRIVE_TRUE_M)
+        self.assertGreaterEqual(in_front, 18)
 
 
 def point_ahead(path, pose, ahead_m):

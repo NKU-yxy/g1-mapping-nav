@@ -16,11 +16,14 @@ stateDiagram-v2
     SETTLE --> TURN: 朝向偏差超过 12°
     SETTLE --> STRAIGHT: 朝向合格且前方畅通
     TURN --> SETTLE: 转到位
-    STRAIGHT --> SETTLE: 偏航、受阻、走满 6 秒或到达
+    STRAIGHT --> SETTLE: 偏航、受阻、走满 6 秒或接近终点
+    SETTLE --> STRAIGHT: 终点前短促走一小步，最多 2 次
     SETTLE --> DONE: 已在目标容差内
 ```
 
    每次换动作前都停稳，所以不会边走边转。准确条件见 `PathFollower.step`。
+
+   **终点前的处理。** 停下后机器人还会滑行约 0.3 m（实测 117 次停车）。所以距终点 0.42 m 时先停，对准终点（5° 以内），再按实测滑行量走一小步。速度仍是 0.5 m/s 一档，一小步最短约 0.21 m，这是目前精度的上限。参数在 `FollowerParams`。
 
 5. 发送前，`Clearance` 检查前方和四周，`HealthMonitor` 检查定位和数据是否新鲜。任何一项不过就发零速，并在 `why` 字段写明原因。
 6. 速度通过 UDP 交给运控。
@@ -45,6 +48,7 @@ stateDiagram-v2
 |---|---|
 | `hiking_nav_core.py` | 全部决策逻辑，**不依赖 ROS** |
 | `wk_hiking_bridge.py` | ROS 外壳：读位姿和扫描，调用核心，发 UDP |
+| `obstacle_filter.py` / `obstacle_filter_node.py` | 按离地高度挑出障碍，发布 `/scan`；同样分成逻辑和外壳 |
 | `patrol_core.py` / `patrol_runner.py` | 按 `route.yaml` 巡检，同样分成逻辑和外壳 |
 | `web/index.html`、`web/ws_ros.py` | 网页端，以及只放行 `/hiking_nav/*` 的 WebSocket 服务 |
 | `reference/nav_input.py` | UDP 接收端参考实现 |
@@ -55,10 +59,24 @@ stateDiagram-v2
 避障分两级，数值在 `Clearance` 和 `NavParams`：
 
 - 正前方 0.6 m 内有东西，一律停下。
-- 0.6 到 1.5 m 内有东西，并且就在将要走的路线上，停下。
+- 0.6 到 1.5 m 内有东西，并且就在将要走的路线上，停下。路线在终点结束，终点后面的墙不算。
+- 周围 0.4 m 内有东西，不转身。所以目标点离墙至少留 0.4 m，建议 0.5 m 以上。
 - 停下 3 秒后仍被挡住，才考虑绕行，且绕行不能偏离标称路线超过 1 m。
 
-障碍来自实时雷达，地图上没画的人和椅子也会挡住它。但 `/scan` 看不到低矮台阶和向下的落差，这些必须在地图上涂黑。
+障碍来自实时雷达，地图上没画的人和椅子也会挡住它。`obstacle_filter.py` 先用定位把点云摆正、拟合地面，再按**离地高度**判断：
+
+| 离地高度 | 处理 |
+|---|---|
+| 低于 0.10 m | 忽略：地面花纹、网线、线槽、门槛 |
+| 0.10–0.30 m | 有体积才算：长宽都不小于约 0.15 m，或是一块立着的板 |
+| 0.30–1.40 m | 一律算障碍：人、椅子、桌子、墙 |
+
+- 3 帧里出现 2 帧才算，比原来晚约 0.1 秒。
+- 矮东西走近后会落到雷达视野下方，所以见过的矮障碍会记 15 秒，重新看到地面就清除。
+- 数值在 `FilterParams`，可用 ROS 参数 `/obstacle_filter/filter` 修改。
+- `start_wk.sh ... height_filter:=false` 换回 WK 的固定高度带，下限从 −1.0 m 提到了 −0.80 m（离地约 0.37 m）。
+
+**它看不到 10 cm 以下的台阶和向下的落差，这些必须在地图上涂黑。**
 
 ## L3：控制台（`console/`）
 
@@ -81,7 +99,9 @@ stateDiagram-v2
 |---|---|---|
 | 启动 | `scripts/start_wk.sh` + `start_bridge.sh` + `start_web.sh` | `g1.py preview` + `g1.py bridge` |
 | ROS master 端口 | 11311 | 11396 |
-| 导航桥用的扫描 | `/scan` 原始扫描 | `/corridor_navigation/scan` 去地面扫描 |
+| 导航桥用的扫描 | `/scan` 按离地高度筛选 | `/corridor_navigation/scan` 去地面扫描 |
 | 标称路线来自 | `/move_base/make_plan` | `/static_planner/planner/make_plan` |
 
 两者都要独占雷达，不能同时运行。
+
+控制台的去地面扫描只去掉贴着地面约 1.6 cm 的点，**还没有上面的高度规则**，所以网线仍可能被当成障碍。

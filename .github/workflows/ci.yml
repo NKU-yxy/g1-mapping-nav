@@ -34,11 +34,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
-      - run: python -m pip install pyyaml
+      - run: python -m pip install pyyaml numpy
       - name: 单元测试
         working-directory: bridge
         run: |
-          for t in test_bridge_core test_navigator test_patrol_core test_loc_suspect test_nav_sim; do
+          for t in test_bridge_core test_navigator test_patrol_core test_loc_suspect test_nav_sim \
+                   test_near_wall test_final_approach test_obstacle_filter test_ros_glue; do
             echo "== $t"; python "tests/$t.py"
           done
       - name: 脚本语法
