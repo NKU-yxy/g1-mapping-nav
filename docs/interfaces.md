@@ -33,7 +33,8 @@
 | `/map_2d` | `nav_msgs/OccupancyGrid` | `map_server` 的栅格（0.05 m/格） |
 | `/body_cloud` | `sensor_msgs/PointCloud2` | 定位节点发布的去运动畸变点云（每 3 点取 1），与同一时间戳的 TF 对应 |
 | `/scan` | `sensor_msgs/LaserScan` | 障碍扫描，`base_link`，已按离地高度筛选（见[架构](architecture.md#l2导航桥bridge)）；`height_filter:=false` 时是固定高度带 |
-| `/obstacle_filter/status` | `std_msgs/String` (JSON, 1 Hz) | `floor`：`fit` 正常、`held` 沿用上次、`default` 还没拟合出；实测雷达离地高度、障碍格数、耗时 |
+| `/obstacle_filter/status` | `std_msgs/String` (JSON, 1 Hz) | `floor`：`fit` 正常、`held` 沿用上次、`default` 还没拟合出；`floor_age_s`：距上次拟合成功的秒数；实测雷达离地高度、障碍格数、耗时 |
+| `/obstacle_filter/forget` | `std_msgs/Empty` | 清除记住的矮障碍。**先看过现场确认已搬走再发** |
 | `/scan_high` | `sensor_msgs/LaserScan` | 只取 0.85–1.35 m 高度带（人、桌面，不含台阶） |
 | `/static_planner/planner/make_plan` | `nav_msgs/GetPlan` | 静态地图 + 膨胀，不含实时障碍 |
 | `/move_base/make_plan` | `nav_msgs/GetPlan` | move_base 的全局规划（腿级） |
@@ -63,7 +64,7 @@
 ```
 
 `why` 的常见值：`no_goal` `routing` `waiting_plan` `no_route` `settle` `turn`
-`straight` `approach_stop` `run_in_stop` `arrived` `blocked_forward` `blocked_turn` `loc_suspect` `loc_suspect_idle`。
+`straight` `approach_stop` `run_in_stop` `arrived` `blocked_forward` `blocked_turn` `loc_suspect` `loc_suspect_idle` `floor_lost`。
 
 桥接日志 `~/wk_hiking_bridge_logs/*.jsonl` 除了每拍的 `state`，还有 `event: "scan"`：3 m 内的障碍点 `xy_cm`（机器人坐标，厘米，`[x0,y0,x1,y1,...]`）。有目标时每秒 2 次，刚被挡住时立刻记一次。误停时看它。
 

@@ -10,11 +10,17 @@ Height above the floor (metres):
   low_m .. tall_m (0.30)    obstacle only if it has some volume: a group of points at least
                             min_size_m (0.15) long and wide, or a wide upright face
   tall_m .. top_m (1.40)    always an obstacle (people, chairs, walls)
-A cell must be seen in 2 of the last 3 frames (0.2-0.3 s) before it counts.
+A cell must be seen in 2 of the last 3 frames (0.2-0.3 s) before it counts. "The same" cell
+may be 2-4 cells away, depending on the time between the frames: a person walks on meanwhile.
 
 The inverted MID-360 looks down at most ~52 deg, so anything lower than ~0.5 m disappears
 from view within about a metre of the robot. Such low cells, once seen standing still, are
-remembered until the floor is seen again in their place, or for memory_s (15 s).
+remembered until the floor is seen again in their place, or for memory_s (15 s) during which
+they were far enough away (memory_hold_m) to be seen. Closer than that they stay: not seeing
+a box there does not mean that it is gone. forget() clears them by hand.
+
+A cloud with fewer than min_cloud_points is refused (ValueError): "no data" must never look
+like "nothing there".
 
 NOT covered: drops, downward stairs and steps lower than low_m. Paint those occupied in the map.
 """
@@ -39,6 +45,9 @@ class FilterParams(object):
         self.memory_s = 15.0
         self.memory_top_m = 0.70     # taller things stay in view at any distance
         self.memory_from_m = 0.70    # closer cells may be the robot's own hands: never remembered
+        self.memory_hold_m = 1.30    # the floor is out of view closer than ~0.9 m (1.1 m leaning back)
+        self.max_speed_mps = 2.5     # closing speed that must still be confirmed
+        self.min_cloud_points = 500.0  # within max_range_m; a normal frame has several thousand
         self.lidar_height_m = 1.17   # only the first guess; measured from the floor afterwards
         for key, value in kw.items():
             if not hasattr(self, key):
@@ -52,7 +61,7 @@ class Floor(object):
     def __init__(self, lidar_height):
         self.lidar_height = lidar_height
         self.z0, self.sx, self.sy = None, 0.0, 0.0
-        self.ok_at = None
+        self.ok_at = self.began_at = None
         self.state = "default"
 
     def at(self, dx, dy):
@@ -63,7 +72,13 @@ class Floor(object):
         if self.z0 is not None:
             self.z0 += self.sx * dx + self.sy * dy
 
+    def age(self, now):
+        """Seconds since the last good fit (since the start if there was none)."""
+        return now - (self.began_at if self.ok_at is None else self.ok_at)
+
     def update(self, now, dx, dy, z, r, lidar_z):
+        if self.began_at is None:
+            self.began_at = now
         near = (r > 0.6) & (r < 4.0)
         fresh = self.z0 is None or self.ok_at is None or now - self.ok_at > 2.0
         if fresh:
@@ -136,9 +151,11 @@ def has_volume(points, size):
     return tall * 0.05 >= size
 
 
-def _dilate(grid):
-    """8-neighbourhood OR (or sum for counts)."""
+def _dilate(grid, times=1):
+    """8-neighbourhood OR (or sum for counts); OR can be repeated."""
     if grid.dtype == bool:
+        if times > 1:
+            grid = _dilate(grid, times - 1)
         out = grid.copy()
         out[1:] |= grid[:-1]
         out[:-1] |= grid[1:]
@@ -167,7 +184,7 @@ class ObstacleFilter(object):
         self.p = params or FilterParams()
         self.n = 2 * int(np.ceil((self.p.max_range_m + 0.5) / self.p.cell_m)) + 1
         self.floor = Floor(self.p.lidar_height_m)
-        self.last_xy = None
+        self.last_xy = self.last_z = self.last_t = None
         self._reset_grids()
 
     def _reset_grids(self):
@@ -181,6 +198,13 @@ class ObstacleFilter(object):
         self.tall_at = np.full((n, n), -np.inf)  # last return above memory_top_m
         self.mem = np.zeros((n, n), bool)
         self.floor_n = np.zeros((n, n))          # recent floor returns (decaying)
+        self.unseen_s = np.zeros((n, n))         # not confirmed although far enough away to be seen
+        self.box = np.zeros((4, n, n))           # x0, y0, x1, y1 (map) of the cell's last returns
+
+    def forget(self):
+        """Drop every remembered cell (by hand, after somebody looked)."""
+        self.mem[:] = False
+        self.since[:] = np.inf
 
     def _shift(self, a, di, dj, fill):
         out = np.full_like(a, fill)
@@ -207,6 +231,8 @@ class ObstacleFilter(object):
         self.tall_at = self._shift(self.tall_at, di, dj, -np.inf)
         self.mem = self._shift(self.mem, di, dj, False)
         self.floor_n = self._shift(self.floor_n, di, dj, 0.0)
+        self.unseen_s = self._shift(self.unseen_s, di, dj, 0.0)
+        self.box = np.stack([self._shift(b, di, dj, 0.0) for b in self.box])
         self.origin = want
 
     def _cells(self, pts):
@@ -257,7 +283,11 @@ class ObstacleFilter(object):
         r = np.hypot(dx, dy)
         ok = (r >= RANGE_MIN) & (r <= p.max_range_m)
         pts, dx, dy, z, r = pts[ok], dx[ok], dy[ok], z[ok], r[ok]
+        if len(pts) < p.min_cloud_points:
+            raise ValueError("only %d points within %.0f m" % (len(pts), p.max_range_m))
 
+        dt = 0.1 if self.last_t is None else max(now - self.last_t, 0.0)
+        self.last_t = now
         if self.last_xy is not None:
             mx, my = t[0] - self.last_xy[0], t[1] - self.last_xy[1]
             if np.hypot(mx, my) > 0.5:           # relocalized: old cells are somewhere else
@@ -265,7 +295,12 @@ class ObstacleFilter(object):
                 self.floor = Floor(self.floor.lidar_height)
             else:
                 self.floor.move(mx, my)
-        self.last_xy = (t[0], t[1])
+                # The body moves < 0.03 m up or down per frame. More is the localization: the
+                # floor moves with it, or 2 s of floor become low obstacles (and stay in memory).
+                mz = t[2] - self.last_z
+                if abs(mz) > 0.05 + 0.2 * min(dt, 0.5) and self.floor.z0 is not None:
+                    self.floor.z0 += mz
+        self.last_xy, self.last_z = (t[0], t[1]), t[2]
         self._recentre(t[0], t[1])
         self.floor.update(now, dx, dy, z, r, t[2])
         h = z - self.floor.at(dx, dy)
@@ -292,8 +327,18 @@ class ObstacleFilter(object):
         here[i[low_pt], j[low_pt]] = True
         self.hits.append(tall | (low & here))
 
+        # A front moving v * dt is still found within v * dt - 1 cell: it is a few cells deep.
+        reach = int(min(max(np.ceil(p.max_speed_mps * dt / p.cell_m - 1.0), 2), 4))
         a, b, c = self.hits                      # oldest .. newest
-        confirmed = (c & _dilate(a | b)) | (b & _dilate(a))
+        confirmed = (c & _dilate(a | b, reach)) | (b & _dilate(a, reach))
+
+        k = i[both] * n + j[both]
+        for axis, pick, start in ((0, np.minimum, np.inf), (1, np.minimum, np.inf),
+                                  (0, np.maximum, -np.inf), (1, np.maximum, -np.inf)):
+            side = np.full(n * n, start)
+            pick.at(side, k, pts[both, axis])
+            slot = self.box[axis + (2 if start < 0 else 0)].reshape(-1)
+            slot[k] = side[k]
 
         # Memory for low things that stand still and then vanish below the field of view.
         self.since[confirmed & ~np.isfinite(self.since)] = now
@@ -302,12 +347,14 @@ class ObstacleFilter(object):
         # A wall or a person is thinly sampled: one frame without a high return is not "low".
         self.tall_at[top >= p.memory_top_m] = now
         centre = (np.arange(n) + 0.5) * p.cell_m
-        away = np.hypot(centre[:, None] + self.origin[0] * p.cell_m - t[0],
-                        centre[None, :] + self.origin[1] * p.cell_m - t[1]) > p.memory_from_m
-        self.mem |= (confirmed & (now - self.since >= 0.5) & (top > 0) & away
+        far = np.hypot(centre[:, None] + self.origin[0] * p.cell_m - t[0],
+                       centre[None, :] + self.origin[1] * p.cell_m - t[1])
+        self.mem |= (confirmed & (now - self.since >= 0.5) & (top > 0) & (far > p.memory_from_m)
                      & ~_dilate(now - self.tall_at < 1.0))
+        self.unseen_s[far > p.memory_hold_m] += min(dt, 1.0)
+        self.unseen_s[confirmed] = 0.0
         gone = ~confirmed & (((now - self.seen > 0.8) & (self.floor_n >= 3.0))
-                             | (now - self.seen > p.memory_s))
+                             | (self.unseen_s > p.memory_s))
         self.mem &= ~gone
         self.since[gone] = np.inf
 
@@ -315,16 +362,19 @@ class ObstacleFilter(object):
         yaw = np.arctan2(R[1, 0], R[0, 0])
         inside = both & confirmed[i, j]
         self._project(ranges, dx[inside], dy[inside], yaw)
-        absent = confirmed | self.mem            # cells without a point in this frame
+        # Cells without a point in this frame: the area of their last returns, not the whole
+        # cell, or a wall at 0.50 m reads 0.40 m now and then and the robot may not turn.
+        absent = confirmed | self.mem
         absent[i[inside], j[inside]] = False
         ci, cj = np.nonzero(absent)
         if len(ci):
-            sub = (np.arange(4) + 0.5) / 4.0
-            gx, gy = np.meshgrid(sub, sub)
-            x = ((ci[:, None] + self.origin[0] + gx.ravel()) * p.cell_m - t[0]).ravel()
-            y = ((cj[:, None] + self.origin[1] + gy.ravel()) * p.cell_m - t[1]).ravel()
+            gx, gy = np.meshgrid(np.linspace(0.0, 1.0, 4), np.linspace(0.0, 1.0, 4))
+            x0, y0, x1, y1 = self.box[:, ci, cj][:, :, None]
+            x = (x0 + gx.ravel() * (x1 - x0) - t[0]).ravel()
+            y = (y0 + gy.ravel() * (y1 - y0) - t[1]).ravel()
             self._project(ranges, x, y, yaw)
-        status = {"floor": self.floor.state, "lidar_height_m": round(float(t[2] - self.floor.z0), 3),
+        status = {"floor": self.floor.state, "floor_age_s": round(self.floor.age(now), 1),
+                  "lidar_height_m": round(float(t[2] - self.floor.z0), 3),
                   "points": int(len(pts)), "tall_cells": int((confirmed & tall).sum()),
                   "low_cells": int((confirmed & ~tall).sum()), "memory_cells": int(self.mem.sum()),
                   "ignored_low_points": int((low_pt & ~confirmed[i, j]).sum())}

@@ -109,6 +109,7 @@ class Bridge(object):
         self.scan_points, self.scan_at, self.scan_frame = [], None, None
         self.high_points, self.high_at = [], None
         self.filter_status = None          # last /obstacle_filter/status (None: plain scan)
+        self.filter_status_at = None
         self._scan_logged_at, self._scan_logged_block = None, False
         self.cmd_vel, self.cmd_vel_at = (0.0, 0.0), None
         self.reloc_ok, self.reloc_at = None, None
@@ -198,9 +199,16 @@ class Bridge(object):
 
     def _on_filter_status(self, msg):
         try:
-            self.filter_status = json.loads(msg.data)
+            self.filter_status, self.filter_status_at = json.loads(msg.data), time.monotonic()
         except ValueError:
             pass
+
+    def floor_age(self, now):
+        """Age of the filter's floor fit. None without a live filter: then /scan is either the
+        plain band (no floor needed) or stale, which the health check sees by itself."""
+        if self.filter_status_at is None or now - self.filter_status_at > 3.0:
+            return None
+        return self.filter_status.get("floor_age_s")
 
     def _log_scan(self, now, points, scan_at, pose, why, blocked, active):
         """What the avoidance saw: 2 Hz with a goal, every 5 s without, and at once when a
@@ -456,7 +464,8 @@ class Bridge(object):
         fwd_block = self.clearance.block
         fwd_high, _t, nearest_high = self.clearance.evaluate(high_points, high_half_width)
         bad = self.health.check(now, pose_age, None if scan_at is None else now - scan_at,
-                                path_age, loc_ok, loc_age, need_path=need_path, goal_active=goal_active)
+                                path_age, loc_ok, loc_age, need_path=need_path, goal_active=goal_active,
+                                floor_age=self.floor_age(now) if need_path or self.mode == "cmd_vel" else None)
         if bad is None and need_high and (high_at is None or now - high_at > self.health.scan_ttl):
             bad = "scan_high_stale"
         if (bad is None and self.mode == "path" and self.clock_offset is not None

@@ -14,6 +14,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 
+from hiking_nav_core import Clearance, PathFollower  # noqa: E402
 from obstacle_filter import ANGLE_INCREMENT, ANGLE_MIN, BEAMS, FilterParams, ObstacleFilter  # noqa: E402
 
 
@@ -65,6 +66,13 @@ def run(world, frames=6, f=None, t0=0.0, **pose):
     for k in range(frames):
         out = f.update(t0 + 0.1 * k, *world.cloud(**pose))
     return out, f
+
+
+def scan_points(result):
+    """As the bridge sees /scan: (x, y) in the robot frame."""
+    a = ANGLE_MIN + (np.arange(BEAMS) + 0.5) * ANGLE_INCREMENT
+    m = np.isfinite(result.ranges) & (result.ranges < 5.0)
+    return list(zip(result.ranges[m] * np.cos(a[m]), result.ranges[m] * np.sin(a[m])))
 
 
 def old_scan(xyz):
@@ -138,6 +146,37 @@ class HeightTests(unittest.TestCase):
         self.assertAlmostEqual(nearest(out), 1.0, delta=0.15)
 
 
+class NearWallTests(unittest.TestCase):
+    """The whole chain: cloud -> filter -> Clearance -> follower, turning beside a wall."""
+
+    def turns(self, wall, count=20):
+        done = 0
+        for s in range(count):
+            off = float(np.random.default_rng(s).uniform(0, 0.1))      # wall against the 10 cm grid
+            world = World([(-4, wall + off, 0, 6, wall + off + 0.1, 1.8)], seed=100 * s)
+            f, c, follower = ObstacleFilter(), Clearance(), PathFollower()
+            goal, yaw, now, why = (off, off, math.pi / 2), 0.0, 0.0, None
+            for k in range(200):                                       # 10 s at 20 Hz, scan at 10 Hz
+                if k % 2 == 0:
+                    points = scan_points(f.update(now, *world.cloud(x=off, y=off, yaw=yaw)))
+                if k >= 10:
+                    _fwd, turn, _near = c.evaluate(points)
+                    _vx, wz, why = follower.step(now, (off, off, yaw), [goal[:2]], goal, True, turn)
+                    if why in ("blocked_turn", "arrived"):
+                        break
+                    yaw += 0.05 * wz
+                now += 0.05
+            done += why == "arrived"
+        return done / float(count)
+
+    def test_a_turn_beside_a_wall_is_not_interrupted(self):
+        self.assertEqual(self.turns(0.50), 1.0)
+        rate = self.turns(0.45)
+        print("\n  turns 0.45 m from a wall: %.0f %% without a stop" % (100 * rate))
+        self.assertGreaterEqual(rate, 0.8)
+        self.assertEqual(self.turns(0.35), 0.0)                        # too close: never turns
+
+
 class TimeTests(unittest.TestCase):
     def test_one_bad_frame_is_not_an_obstacle(self):
         w, f = World(), ObstacleFilter()
@@ -168,6 +207,21 @@ class TimeTests(unittest.TestCase):
             out = f.update(0.1 * (k + m), *World(seed=99 + m).cloud())
         self.assertGreater(nearest(out), 5.5)
 
+    def test_a_fast_approaching_person_is_never_missed(self):
+        for period, speeds in ((0.1, (2.0, 2.5, 3.0)), (0.2, (1.0, 1.5, 2.0, 2.5))):
+            for v in speeds:
+                for seed in range(4):
+                    f = ObstacleFilter()
+                    run(World(seed=500 + seed), f=f)
+                    for k in range(60):
+                        x = 4.5 - v * period * k
+                        if x < 0.8:
+                            break
+                        box = (x, -0.2, 0, x + 0.3, 0.2, 1.7)
+                        out = f.update(0.6 + period * k, *World([box], seed=1000 * seed + k).cloud())
+                        if k >= 3:
+                            self.assertLess(nearest(out), x + 0.35, (period, v, seed, k))
+
     def test_a_low_box_is_remembered_below_the_field_of_view(self):
         w, f = World([CARTON_20]), ObstacleFilter()
         run(w, frames=10, f=f)
@@ -177,11 +231,30 @@ class TimeTests(unittest.TestCase):
             t += 0.1
             self.assertAlmostEqual(nearest(out, 8.0), 1.5 - 0.05 * k, delta=0.15, msg=str(k))
         self.assertGreater(out.status["memory_cells"], 0)
-        # forgotten after memory_s without a view of it
-        for _ in range(170):
+        # Standing in front of it for a minute: the way never becomes "clear".
+        ahead = [(0.1 * k, 0.0) for k in range(25)]
+        for _ in range(600):
+            out = f.update(t, *w.cloud(x=1.0))
+            t += 0.1
+            self.assertFalse(Clearance().evaluate(scan_points(out), path_ahead=ahead)[0], t)
+        f.forget()                                             # somebody looked and says it is gone
+        for _ in range(3):
             out = f.update(t, *w.cloud(x=1.0))
             t += 0.1
         self.assertGreater(nearest(out, 8.0), 4.5)
+
+    def test_a_hidden_low_box_is_forgotten_after_memory_s_at_a_distance(self):
+        f = ObstacleFilter()
+        run(World([CARTON_20]), frames=10, f=f)
+        t, blind = 1.0, World()                                # something hides that spot
+        for k in range(170):
+            xyz, R, pos = blind.cloud()
+            hidden = (xyz[:, 0] > 1.2) & (np.abs(xyz[:, 1]) < 0.5) & (xyz[:, 2] < -0.5)
+            out = f.update(t, xyz[~hidden], R, pos)
+            t += 0.1
+            if k == 100:
+                self.assertLess(nearest(out, 4.0), 1.7)
+        self.assertGreater(nearest(out), 5.5)
 
     def test_a_removed_low_box_is_forgotten_once_the_floor_is_seen(self):
         f = ObstacleFilter()
@@ -213,6 +286,35 @@ class TimeTests(unittest.TestCase):
         out = f.update(1.0, xyz, R, t + np.array([5.0, 3.0, 0.4]))
         self.assertGreater(nearest(out), 5.5)
         self.assertEqual(out.status["floor"], "fit")
+
+    def test_a_height_jump_of_the_localization_is_not_an_obstacle(self):
+        for dz in (-0.25, -0.08, 0.08, 0.15, 0.25):
+            w, f = World(), ObstacleFilter()
+            run(w, f=f)
+            for k in range(30):
+                xyz, R, t = w.cloud()
+                out = f.update(0.6 + 0.1 * k, xyz, R, t + np.array([0.0, 0.0, dz]))
+                self.assertGreater(nearest(out), 5.5, (dz, k))
+            self.assertEqual(out.status["memory_cells"], 0)
+
+    def test_a_starved_cloud_is_refused(self):
+        w, f = World([PERSON]), ObstacleFilter()
+        run(w, f=f)
+        xyz, R, t = w.cloud()
+        for n in (0, 1, 300):
+            with self.assertRaises(ValueError):
+                f.update(0.6, xyz[:n], R, t)
+        self.assertLess(nearest(f.update(0.7, xyz, R, t)), 2.1)
+
+    def test_floor_age(self):
+        w, f = World(), ObstacleFilter()
+        out, _f = run(w, f=f)
+        self.assertEqual(out.status["floor_age_s"], 0.0)
+        for seen, first in ((f, 0.6), (ObstacleFilter(), 0.0)):      # lost / never found
+            for k in range(61):
+                xyz, R, t = w.cloud()
+                out = seen.update(first + 0.1 * k, xyz[xyz[:, 2] > -0.95], R, t)
+            self.assertAlmostEqual(out.status["floor_age_s"], 6.0, delta=0.15)
 
     def test_no_floor_in_view_uses_the_last_height(self):
         w, f = World([PERSON]), ObstacleFilter()

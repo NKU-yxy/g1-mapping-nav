@@ -151,6 +151,22 @@ class FinalApproachTests(unittest.TestCase):
             left.append(abs(math.degrees(plant.yaw)))
         self.assertLess(sorted(left)[50], 4.0)
 
+    def test_one_bad_scan_does_not_end_a_turn_but_two_do(self):
+        def turn(blocked_ticks):
+            f, t, whys = PathFollower(), 0.0, []
+            for k in range(60):                          # 1 s settle, then turning
+                clear = not 30 <= k < 30 + blocked_ticks
+                whys.append(f.step(t, (0.0, 0.0, 0.0), [(0.0, 3.0)], (0.0, 3.0, None), True, clear)[2])
+                t += DT
+            return whys
+        self.assertEqual(turn(0)[29:], ["turn"] * 31)
+        self.assertEqual(turn(3)[29:], ["turn"] * 31)    # one 10 Hz scan, with jitter
+        self.assertEqual(turn(4)[33], "blocked_turn")    # 0.15 s later
+        f = PathFollower()                               # starting needs a clear scan right now
+        for k in range(40):
+            why = f.step(DT * k, (0.0, 0.0, 0.0), [(0.0, 3.0)], (0.0, 3.0, None), True, False)[2]
+        self.assertEqual((why, f.turns), ("blocked_turn", 0))
+
     def test_no_shortcut_round_a_corner(self):
         # 0.5 m from the goal as the crow flies, but the path still goes round a wall
         f = PathFollower()

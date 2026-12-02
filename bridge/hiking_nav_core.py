@@ -54,6 +54,10 @@ class FollowerParams(object):
         self.turn_wz = MAX_WZ         # v002 at 0.3 rad/s only twisted the waist
         self.wz_ramp = 1.2            # rad/s^2 up-ramp (0 -> 0.6 in 0.5 s)
         self.max_turn_s = 8.0         # a single in-place turn longer than this is abnormal
+        # A turn is given up once turn_clear has been False this long, i.e. in two scans (10 Hz):
+        # one noisy return at 0.4 m used to end it. At 0.6 rad/s a hand moves ~3 cm meanwhile.
+        # STARTING a turn needs a clear scan right now.
+        self.turn_block_s = 0.15
         self.max_straight_s = 6.0     # straight segments are cut and re-aligned (v2 plan)
         # Final approach (last leg only): stop about approach_m before the goal, align to
         # final_align_rad, walk the rest and stop early by the measured coast. Values from
@@ -100,6 +104,7 @@ class PathFollower(object):
         self.corrections = 0    # extra steps taken from inside goal_tol
         self.yaw_hist = []      # (t, yaw) of the last 0.3 s
         self.turn_sign = 0.0
+        self.turn_blocked_at = None    # since when turn_clear has been False during this turn
         self.wz_cmd = 0.0
         self.turns = 0
         self.straights = 0
@@ -107,6 +112,7 @@ class PathFollower(object):
 
     def _enter(self, state, now):
         self.state, self.state_at = state, now
+        self.turn_blocked_at = None
         if state != "TURN":
             self.wz_cmd = 0.0
 
@@ -212,7 +218,11 @@ class PathFollower(object):
             return FORWARD_MPS, 0.0, "straight"
 
         if self.state == "TURN":
-            if not turn_clear:
+            if turn_clear:
+                self.turn_blocked_at = None
+            elif self.turn_blocked_at is None:
+                self.turn_blocked_at = now
+            if self.turn_blocked_at is not None and now - self.turn_blocked_at >= p.turn_block_s - 1e-6:
                 self._enter("SETTLE", now)
                 return 0.0, 0.0, "blocked_turn"
             rate = self.wz_cmd if rate is None else min(max(rate * self.turn_sign, 0.0), 1.0)
@@ -461,10 +471,11 @@ class HealthMonitor(object):
     def __init__(self, pose_ttl=0.3, scan_ttl=0.5, path_ttl=3.0, jump_m=0.25,
                  jump_rad=math.radians(10.0), jump_hold_s=1.0, reloc_ttl=3.0,
                  loc_quiet_s=2.0, loc_suspect_m=0.3, loc_suspect_rad=math.radians(10.0),
-                 loc_settle_s=1.0):
+                 loc_settle_s=1.0, floor_ttl=5.0):
         self.pose_ttl, self.scan_ttl, self.path_ttl = pose_ttl, scan_ttl, path_ttl
         self.jump_m, self.jump_rad, self.jump_hold_s = jump_m, jump_rad, jump_hold_s
         self.reloc_ttl = reloc_ttl
+        self.floor_ttl = float(floor_ttl)
         self.loc_quiet_s, self.loc_suspect_m = float(loc_quiet_s), float(loc_suspect_m)
         self.loc_suspect_rad = float(loc_suspect_rad)
         # A new localization moves map->local once (the TF follows the ICP status by up to
@@ -535,8 +546,13 @@ class HealthMonitor(object):
         return reloc_ok is True and reloc_age is not None and reloc_age <= self.reloc_ttl
 
     def check(self, now, pose_age, scan_age, path_age, reloc_ok, reloc_age, need_path=True,
-              goal_active=True):
-        """goal_active False (no goal): a latched loc_suspect does not make health false."""
+              goal_active=True, floor_age=None):
+        """goal_active False (no goal): a latched loc_suspect does not make health false.
+
+        floor_age: seconds since obstacle_filter last fitted the floor; None = not used (plain
+        scan, or a stair passage, where there is no floor to fit). Without a floor the heights
+        in /scan are a guess.
+        """
         if pose_age is None or pose_age > self.pose_ttl:
             return "pose_stale"
         if self.loc_suspect is not None and goal_active:
@@ -547,6 +563,8 @@ class HealthMonitor(object):
             return "not_localized"
         if scan_age is None or scan_age > self.scan_ttl:
             return "scan_stale"
+        if floor_age is not None and floor_age > self.floor_ttl:
+            return "floor_lost"
         if need_path and (path_age is None or path_age > self.path_ttl):
             return "path_stale"
         return None

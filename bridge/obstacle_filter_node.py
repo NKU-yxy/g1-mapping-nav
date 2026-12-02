@@ -5,9 +5,11 @@
 the same time as its TF. The raw cloud behind /base_link_cloud would smear the floor by several
 centimetres per metre while the torso rocks.
 
-Fails closed: without a cloud, a TF or an upright pose nothing is published, /scan goes stale
-within 0.5 s and the bridge holds zero speed.
-/obstacle_filter/status (JSON, 1 Hz): floor fit/held/default, measured lidar height, counts, CPU.
+Fails closed: without a cloud, enough points in it, a TF or an upright pose nothing is published,
+/scan goes stale within 0.5 s and the bridge holds zero speed.
+/obstacle_filter/status (JSON, 1 Hz): floor fit/held/default and its age (the bridge holds zero
+on a plan leg when it is too old), measured lidar height, counts, CPU.
+/obstacle_filter/forget (std_msgs/Empty): drop the remembered low boxes, after somebody looked.
 Started by wk_hiking_nav.launch; height_filter:=false uses the plain body-frame band instead.
 """
 import os
@@ -20,7 +22,7 @@ import numpy as np
 import rospy
 import tf2_ros
 from sensor_msgs.msg import LaserScan, PointCloud2
-from std_msgs.msg import String
+from std_msgs.msg import Empty, String
 
 from obstacle_filter import (ANGLE_INCREMENT, ANGLE_MAX, ANGLE_MIN, RANGE_MAX, RANGE_MIN,
                              FilterParams, ObstacleFilter)
@@ -56,11 +58,20 @@ class Node(object):
         self.scan_pub = rospy.Publisher("/scan", LaserScan, queue_size=1)
         self.status_pub = rospy.Publisher("/obstacle_filter/status", String, queue_size=1, latch=True)
         self.status_at, self.dropped, self.worst_ms = 0.0, 0, 0.0
+        self.forget = False
+        rospy.Subscriber("/obstacle_filter/forget", Empty, self.on_forget, queue_size=1)
         # A large buffer: with the default 64 KB and queue_size=1 rospy hands out old clouds.
         rospy.Subscriber("/body_cloud", PointCloud2, self.on_cloud, queue_size=1, buff_size=1 << 24)
 
+    def on_forget(self, _msg):
+        self.forget = True                     # done in on_cloud: callbacks run in their own threads
+
     def on_cloud(self, msg):
         began = time.monotonic()
+        if self.forget:
+            self.forget = False
+            self.filter.forget()
+            rospy.logwarn("obstacle_filter: remembered low obstacles dropped on request")
         try:
             to_base, shift = matrix(self.tf.lookup_transform(
                 self.base_frame, msg.header.frame_id, rospy.Time(0)))          # static
