@@ -235,7 +235,7 @@ cd .. && python3 console/tests/test_desktop.py
 |---|---|
 | **[Dailywatero/WK](https://github.com/Dailywatero/WK)** | **本项目的基础。** 定位、建图和规划使用 WK 的 G1Nav2D 工作区，启动流程和系统设计也参考了它。特别感谢 |
 | **Hiking in the Wild**：[项目页](https://project-instinct.github.io/hiking-in-the-wild)、[论文](https://arxiv.org/abs/2601.07718)、[InstinctLab](https://github.com/project-instinct/InstinctLab)、[instinct_onboard](https://github.com/project-instinct/instinct_onboard) | 实机测试接入的运控，由 Project Instinct 团队开发 |
-| [hku-mars/FAST_LIO](https://github.com/hku-mars/FAST_LIO) 和 [liangheming](https://github.com/liangheming) 的 fastlio2 实现 | 激光惯性定位，包含在 WK 中，我们对它打了补丁 |
+| [hku-mars/FAST_LIO](https://github.com/hku-mars/FAST_LIO)、[liangheming/FASTLIO2_SAM_LC](https://github.com/liangheming/FASTLIO2_SAM_LC) | 激光惯性定位，包含在 WK 中，我们对它打了补丁 |
 | [Livox-SDK2](https://github.com/Livox-SDK/Livox-SDK2)、[livox_ros_driver2](https://github.com/Livox-SDK/livox_ros_driver2) | 雷达 SDK 和驱动 |
 | [pointcloud_to_laserscan](https://github.com/ros-perception/pointcloud_to_laserscan)、[ROS navigation](https://github.com/ros-planning/navigation) | 点云转激光扫描、路径规划 |
 

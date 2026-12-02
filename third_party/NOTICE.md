@@ -6,7 +6,7 @@
 
 | 文件 | 来源 | 原许可 |
 |---|---|---|
-| `wk_ws/patches/0001`、`0002` | 修改的是 liangheming 的 fastlio2（取自 [WK](https://github.com/Dailywatero/WK)）。补丁中的原有代码归原作者，新增的改动是我们写的 | MIT，见 [licenses/fastlio2-MIT.txt](licenses/fastlio2-MIT.txt) |
+| `wk_ws/patches/0001`、`0002` | 修改的是 [liangheming/FASTLIO2_SAM_LC](https://github.com/liangheming/FASTLIO2_SAM_LC)（取自 [WK](https://github.com/Dailywatero/WK)）。补丁中的原有代码归原作者，新增的改动是我们写的 | MIT，见 [licenses/fastlio2-MIT.txt](licenses/fastlio2-MIT.txt) |
 | `wk_ws/patches/0003` | 修改的是 [livox_ros_driver2](https://github.com/Livox-SDK/livox_ros_driver2) 的编译文件 | 见 [licenses/livox_ros_driver2.txt](licenses/livox_ros_driver2.txt) |
 | `bridge/config/MID360*.json`、`bridge/launch/pc2_mid360.launch` | 参考 livox_ros_driver2 的示例配置和启动文件 | 同上 |
 | `bridge/launch/wk_hiking_nav.launch`、`wk_room_mapping.launch`，`console/pc2/preview.launch`、`planning.launch` | 参考 [WK](https://github.com/Dailywatero/WK) 的启动流程 | WK 仓库根目录没有许可文件 |
