@@ -27,7 +27,7 @@ stateDiagram-v2
 
 ## L1：定位与规划（`wk_ws/`）
 
-使用上游 [WK](https://github.com/Dailywatero/WK) 的 ROS 工作区，本仓库只保存三个补丁：
+这一层**不是我们写的**，用的是开源项目 [WK](https://github.com/Dailywatero/WK) 的 ROS 工作区，其中的定位来自 liangheming 的 fastlio2。本仓库只保存我们对它的三个补丁：
 
 | 补丁 | 改了什么 | 为什么需要 |
 |---|---|---|

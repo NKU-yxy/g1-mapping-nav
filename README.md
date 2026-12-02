@@ -52,7 +52,7 @@ flowchart TB
 
 | 层 | 目录 | 回答的问题 |
 |---|---|---|
-| **L1 定位与规划** | `wk_ws/` | 我在哪？走哪条路？上游项目加 3 个补丁 |
+| **L1 定位与规划** | `wk_ws/` | 我在哪？走哪条路？使用开源项目 [WK](https://github.com/Dailywatero/WK)，这里只有我们的 3 个补丁 |
 | **L2 导航桥** | `bridge/` | 这一刻该转身、直走还是停下？ |
 | **L3 控制台** | `console/` | 操作员怎么选地图、定起点、下目标？ |
 
@@ -227,12 +227,20 @@ cd .. && python3 console/tests/test_desktop.py
 
 遇到问题先看[现场踩坑记录](docs/field-notes.md)。
 
-## 致谢
+## 参考与致谢
 
-- **[WK](https://github.com/Dailywatero/WK)**：本项目的定位、建图和规划直接建立在 WK 的 G1Nav2D 工作区之上，系统设计也参考了它。我们在此基础上增加了定位补丁、导航桥和控制台。没有 WK 就没有这个项目，特别感谢作者的开源。
-- **[Hiking in the Wild](https://project-instinct.github.io/hiking-in-the-wild)**（Zhu、Zhuang 等，CoRL 2026，[论文](https://arxiv.org/abs/2601.07718)）：实机测试中让 G1 真正走起来的运控。感谢 [Project Instinct](https://project-instinct.github.io/) 团队的开源。
-- [FAST-LIO2 实现](third_party/licenses/fastlio2-MIT.txt)（liangheming）和 [Livox](https://github.com/Livox-SDK)：激光惯性定位与雷达驱动。
+本项目参考并使用了下面这些开源项目。它们的成果属于各自的作者，我们在此表示感谢。
+
+| 项目 | 我们怎么用 |
+|---|---|
+| **[Dailywatero/WK](https://github.com/Dailywatero/WK)** | **本项目的基础。** 定位、建图和规划使用 WK 的 G1Nav2D 工作区，启动流程和系统设计也参考了它。特别感谢 |
+| **Hiking in the Wild**：[项目页](https://project-instinct.github.io/hiking-in-the-wild)、[论文](https://arxiv.org/abs/2601.07718)、[InstinctLab](https://github.com/project-instinct/InstinctLab)、[instinct_onboard](https://github.com/project-instinct/instinct_onboard) | 实机测试接入的运控，由 Project Instinct 团队开发 |
+| [hku-mars/FAST_LIO](https://github.com/hku-mars/FAST_LIO) 和 [liangheming](https://github.com/liangheming) 的 fastlio2 实现 | 激光惯性定位，包含在 WK 中，我们对它打了补丁 |
+| [Livox-SDK2](https://github.com/Livox-SDK/Livox-SDK2)、[livox_ros_driver2](https://github.com/Livox-SDK/livox_ros_driver2) | 雷达 SDK 和驱动 |
+| [pointcloud_to_laserscan](https://github.com/ros-perception/pointcloud_to_laserscan)、[ROS navigation](https://github.com/ros-planning/navigation) | 点云转激光扫描、路径规划 |
+
+**我们自己写的部分**是导航桥（`bridge/`）、控制台（`console/`）、安装与启动脚本，以及对上游定位代码的修改。定位算法、规划算法、雷达驱动和运控都不是我们的工作。
 
 ## 许可
 
-本仓库的代码（包括控制台）使用 [MIT](LICENSE) 许可。它不覆盖上面提到的其他项目，尤其是 InstinctLab 采用 **CC BY-NC 4.0，不允许商用**，使用前请查看各自的许可。第三方组件见 [third_party/NOTICE.md](third_party/NOTICE.md)。本项目与宇树科技、Livox 没有隶属关系。
+[MIT](LICENSE) 只适用于我们自己写的代码。上面列出的项目归原作者所有，遵循各自的许可。哪些文件改编自他人代码，见 [third_party/NOTICE.md](third_party/NOTICE.md)。
