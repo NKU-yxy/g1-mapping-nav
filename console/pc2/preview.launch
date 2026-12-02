@@ -1,0 +1,18 @@
+<launch>
+ <arg name="grid_yaml" />
+ <arg name="map_id"/>
+ <param name="/g1_operator/map_id" type="str" value="$(arg map_id)"/>
+ <param name="/g1_operator/localized_map" type="str" value="pending"/>
+ <include file="$(env G1_ROOT)/bridge/launch/pc2_mid360.launch"><arg name="lidar_config" value="$(env G1_ROOT)/bridge/config/MID360s_config_pc2.json"/></include>
+ <rosparam command="load" file="$(find fastlio)/config/localize.yaml"/>
+ <param name="localizer/exact_map_body_seed" value="true"/>
+ <node pkg="fastlio" type="localizer_node" name="localizer_node"/>
+ <node pkg="tf2_ros" type="static_transform_publisher" name="base_to_body" args="0 0 0 3.1416 3.1416 0 body base_link"/>
+ <node pkg="map_server" type="map_server" name="map_server" args="$(arg grid_yaml) /map:=map_2d">
+  <param name="operator_map_path" type="str" value="$(arg grid_yaml)"/>
+ </node>
+ <node pkg="global_planner" type="planner" name="static_planner"><rosparam command="load" file="$(env G1_ROOT)/bridge/config/static_planner.yaml"/><param name="planner/use_dijkstra" value="true"/></node>
+ <include file="$(find tool)/launch/body2any_pointcloud.launch"/>
+ <include file="$(find pointcloud_to_laserscan)/launch/point_to_scan.launch"/>
+</launch>
+

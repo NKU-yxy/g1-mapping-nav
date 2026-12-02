@@ -1,0 +1,40 @@
+{
+  "name": "示例地图（虚构）",
+  "origin": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "resolution": 0.05,
+  "width": 240,
+  "height": 160,
+  "bounds": [
+    [
+      0.0,
+      0.0,
+      -0.015812162309885025
+    ],
+    [
+      12.0,
+      8.0,
+      2.399466037750244
+    ]
+  ],
+  "points": 25480,
+  "dropped_nonfinite": 0,
+  "preview_points": 17175,
+  "preview_format": "f32_xyz_m",
+  "nav_origin": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "sha256": {
+    "map.pcd": "c4c99797caf029ebfd257575a65a76df4319d2ab06b7709d7a68fb4f4d4f3dc3",
+    "map.png": "53399fcd4aac4a9896c70e58645faacc767ab794d52bd7b7ea6f076a823d14d5",
+    "map3d.bin": "941bf0cea27e7457c66d5d1962848d33d49504373e9a10e38879200e17567f52",
+    "nav_occupancy.yaml": "563ca0a7c1476d18dfff3a5fd8d3bb0bb853388f370b1d68043875a2133adcfd",
+    "occupancy.png": "8df5b9691e60ca37577ce517305c0e32fa679c3ff11b426947dd9a4a5e45d256",
+    "occupancy.yaml": "563ca0a7c1476d18dfff3a5fd8d3bb0bb853388f370b1d68043875a2133adcfd"
+  }
+}

@@ -1,0 +1,21 @@
+<launch>
+  <!-- rosbridge WebSocket for the goal page (bridge/web/index.html), ROS1 Noetic on PC2.
+       Started by run_web.sh, which also serves the page and the 2D map over HTTP.
+
+       Whitelist: the page may only touch these topics. rosbridge opens the whole
+       ROS graph otherwise (any topic, service call or parameter, e.g. publish to
+       /move_base_simple/goal or change move_base parameters).
+       An EMPTY glob list means "no restriction" in rosbridge, so services and
+       parameters get a pattern that matches nothing instead of "[]".
+       /tf is NOT listed: the page subscribes to it once as a probe and expects
+       a refusal (shown as "白名单生效" on the page). -->
+  <arg name="port" default="9090" />
+  <node pkg="rosbridge_server" type="rosbridge_websocket" name="hiking_web_rosbridge" output="screen">
+    <param name="port" value="$(arg port)" />
+    <param name="topics_glob" type="str"
+           value="[/hiking_nav/state, /hiking_nav/plan, /hiking_nav/goal, /hiking_nav/cancel]" />
+    <param name="services_glob" type="str" value="[/__hiking_web_no_services__]" />
+    <param name="params_glob" type="str" value="[/__hiking_web_no_params__]" />
+    <param name="unregister_timeout" value="5.0" />
+  </node>
+</launch>

@@ -1,0 +1,19 @@
+<launch>
+  <group>
+    <remap from="/scan" to="/corridor_navigation/scan"/>
+    <remap from="/scan_high" to="/corridor_navigation/scan_high"/>
+    <include file="$(find xju_pnc)/launch/move_base.launch">
+      <arg name="cmd_vel_topic" value="/trial_unused_velocity"/>
+    </include>
+  </group>
+  <rosparam ns="move_base" command="load" file="$(env G1_ROOT)/bridge/config/move_base_overrides.yaml"/>
+  <param name="move_base/global_costmap/static_layer/map_topic" value="/map_2d"/>
+  <param name="move_base/shutdown_costmaps" value="false"/>
+  <param name="move_base/make_plan_clear_costmap" value="false"/>
+  <param name="move_base/make_plan_add_unreachable_goal" value="false"/>
+  <param name="move_base/global_costmap/publish_frequency" value="2.0"/>
+  <param name="move_base/local_costmap/publish_frequency" value="2.0"/>
+  <param name="move_base/GlobalPlanner/use_dijkstra" value="true"/>
+  <rosparam ns="move_base/global_costmap/obstacle_layer" command="load" file="$(dirname)/planning_observations.yaml"/>
+  <rosparam ns="move_base/local_costmap/obstacle_layer" command="load" file="$(dirname)/planning_observations.yaml"/>
+</launch>

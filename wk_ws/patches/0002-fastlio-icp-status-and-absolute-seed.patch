@@ -1,0 +1,168 @@
+--- a/fastlio2/src/localizer_node.cpp
++++ b/fastlio2/src/localizer_node.cpp
+@@ -9,6 +9,9 @@
+ 
+ #include <nav_msgs/Odometry.h>
+ #include <sensor_msgs/PointCloud2.h>
++#include <std_msgs/String.h>
++#include <cstdio>
++#include <cmath>
+ 
+ #include "fastlio/SlamReLoc.h"
+ #include "fastlio/MapConvert.h"
+@@ -54,6 +57,7 @@
+     bool localizer_activate = false;
+     bool service_called = false;
+     bool service_success = false;
++    bool exact_body_seed = false;
+ 
+     std::string map_path;
+     Eigen::Matrix3d offset_rot = Eigen::Matrix3d::Identity();
+@@ -89,6 +93,33 @@
+     {
+         icp_localizer_ = localizer;
+     }
++    // G1 Hiking bridge patch: publish the result of every ICP attempt.
++    // service_success (/slam_reloc_check) is latched after the first
++    // relocalization; this topic says whether tracking is still matching the map.
++    void setStatusPublisher(ros::Publisher pub)
++    {
++        status_pub_ = pub;
++    }
++    void publishStatus(const char *kind, bool ok, double score, const Eigen::Matrix4d &guess, const Eigen::Matrix4d &result)
++    {
++        attempts_ += 1;
++        fails_in_row_ = ok ? 0 : fails_in_row_ + 1;
++        Eigen::Matrix4d delta = guess.inverse() * result;
++        double corr_m = delta.block<2, 1>(0, 3).norm();
++        double corr_deg = std::atan2(delta(1, 0), delta(0, 0)) * 180.0 / M_PI;
++        if (!std::isfinite(score)) score = -1.0;
++        if (!std::isfinite(corr_m)) corr_m = -1.0;
++        if (!std::isfinite(corr_deg)) corr_deg = -1.0;
++        char buf[256];
++        std::snprintf(buf, sizeof(buf),
++                      "{\"v\":1,\"kind\":\"%s\",\"ok\":%s,\"score\":%.5f,\"attempts\":%llu,"
++                      "\"fails_in_row\":%llu,\"corr_m\":%.4f,\"corr_deg\":%.3f}",
++                      kind, ok ? "true" : "false", score, (unsigned long long)attempts_,
++                      (unsigned long long)fails_in_row_, corr_m, corr_deg);
++        std_msgs::String msg;
++        msg.data = buf;
++        status_pub_.publish(msg);
++    }
+ 
+     void operator()()
+     {
+@@ -124,9 +155,24 @@
+                 std::lock_guard<std::mutex> lock(shared_data_->service_mutex);
+                 shared_data_->service_called = false;
+                 icp_localizer_->init(shared_data_->map_path, false);
+-                gloabl_pose_ = icp_localizer_->multi_align_sync(current_cloud_, shared_data_->initial_guess);
+-                if (icp_localizer_->isSuccess())
++                // A surveyed map->body pose can seed single-neighbourhood ICP
++                // without searching metres away in a small symmetric room.
++                gloabl_pose_ = shared_data_->exact_body_seed
++                    ? icp_localizer_->align(current_cloud_, shared_data_->initial_guess)
++                    : icp_localizer_->multi_align_sync(current_cloud_, shared_data_->initial_guess);
++                bool aligned = icp_localizer_->isSuccess();
++                if (aligned && shared_data_->exact_body_seed)
+                 {
++                    const Eigen::Matrix4d delta = shared_data_->initial_guess.inverse() * gloabl_pose_;
++                    const double translation = delta.block<3, 1>(0, 3).norm();
++                    const double rotation = Eigen::AngleAxisd(delta.block<3, 3>(0, 0)).angle();
++                    aligned = translation <= 0.35 && rotation <= 15.0 * M_PI / 180.0;
++                    if (!aligned)
++                        ROS_WARN("Map->body seed rejected: ICP moved %.3f m / %.1f deg", translation,
++                                 rotation * 180.0 / M_PI);
++                }
++                if (aligned)
++                {
+                     rectify = true;
+                     shared_data_->localizer_activate = true;
+                     shared_data_->service_success = true;
+@@ -138,6 +184,7 @@
+                     shared_data_->localizer_activate = false;
+                     shared_data_->service_success = false;
+                 }
++                publishStatus("reloc", rectify, icp_localizer_->getScore(), shared_data_->initial_guess, gloabl_pose_);
+             }
+             else
+             {
+@@ -146,6 +193,7 @@
+                     rectify = true;
+                 else
+                     rectify = false;
++                publishStatus("track", rectify, icp_localizer_->getScore(), init_guess, gloabl_pose_);
+             }
+ 
+             if (rectify)
+@@ -165,6 +213,9 @@
+     Eigen::Matrix4d gloabl_pose_;
+     Eigen::Matrix3d local_rot_;
+     Eigen::Vector3d local_pos_;
++    ros::Publisher status_pub_;
++    unsigned long long attempts_ = 0;
++    unsigned long long fails_in_row_ = 0;
+ };
+ 
+ class LocalizerROS
+@@ -186,6 +237,7 @@
+         localizer_loop_.setRate(loop_rate_);
+         localizer_loop_.setSharedDate(shared_data);
+         localizer_loop_.setLocalizer(icp_localizer_);
++        localizer_loop_.setStatusPublisher(icp_status_pub_);
+         localizer_thread_ = std::make_shared<std::thread>(std::ref(localizer_loop_));
+     }
+ 
+@@ -197,6 +249,7 @@
+         nh_.param<std::string>("imu_topic", imu_data_.topic, "/livox/imu");
+         nh_.param<std::string>("livox_topic", livox_data_.topic, "/livox/lidar");
+         nh_.param<bool>("publish_map_cloud", publish_map_cloud_, false);
++        nh_.param<bool>("localizer/exact_map_body_seed", shared_date_->exact_body_seed, false);
+         double local_rate, loop_rate;
+         nh_.param<double>("local_rate", local_rate, 20.0);
+         nh_.param<double>("loop_rate", loop_rate, 1.0);
+@@ -235,6 +288,7 @@
+         odom_pub_ = nh_.advertise<nav_msgs::Odometry>("slam_odom", 1000);
+         map_cloud_pub_ = nh_.advertise<sensor_msgs::PointCloud2>("global_cloud", 1000);
+         body_cloud_org_pub_ = nh_.advertise<sensor_msgs::PointCloud2>("velodyne_points", 1);
++        icp_status_pub_ = nh_.advertise<std_msgs::String>("localizer/icp_status", 10);
+     }
+ 
+     // bool relocCallback(fastlio::SlamReLoc::Request &req, fastlio::SlamReLoc::Response &res)
+@@ -275,6 +329,27 @@
+         float pitch = req.pitch;
+         float yaw = req.yaw;
+         
++        if (shared_date_->exact_body_seed)
++        {
++            // The caller captured map->body in the mapping session. The ICP
++            // source is already in body, so use standard ROS RPY directly.
++            const Eigen::Matrix3d map_R_body =
++                (Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) *
++                 Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitY()) *
++                 Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitX())).toRotationMatrix();
++            std::lock_guard<std::mutex> lock(shared_date_->service_mutex);
++            shared_date_->halt_flag = false;
++            shared_date_->service_called = true;
++            shared_date_->localizer_activate = true;
++            shared_date_->map_path = map_path;
++            shared_date_->initial_guess.setIdentity();
++            shared_date_->initial_guess.block<3, 3>(0, 0) = map_R_body;
++            shared_date_->initial_guess.block<3, 1>(0, 3) = Eigen::Vector3d(x, y, z);
++            res.status = 1;
++            res.message = "RELOCALIZE CALLED WITH MAP->BODY SEED!";
++            return true;
++        }
++
+         // === 新增：获取IMU初始化时的重力向量 ===
+         Eigen::Vector3d mean_acc = Eigen::Vector3d::Zero();
+         if (lio_builder_ && lio_builder_->getIMUProcessor()) {
+@@ -542,6 +617,8 @@
+     
+     ros::Publisher body_cloud_org_pub_;
+ 
++    ros::Publisher icp_status_pub_;
++
+     ros::ServiceServer reloc_server_;
+ 
+     ros::ServiceServer map_convert_server_;

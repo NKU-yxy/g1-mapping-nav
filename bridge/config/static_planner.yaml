@@ -1,0 +1,27 @@
+# global_planner/planner node named static_planner: static 2D map + inflation only.
+# Same footprint and inflation as move_base's global costmap, but no obstacles,
+# so its path is the "nominal" route of each leg.
+costmap:
+  global_frame: map
+  robot_base_frame: base_link
+  update_frequency: 1.0
+  publish_frequency: 0.0
+  transform_tolerance: 0.5
+  static_map: true
+  rolling_window: false
+  track_unknown_space: true
+  resolution: 0.05
+  footprint: [[0.3, 0.15], [0.25, 0.2], [-0.1, 0.2], [-0.1, -0.2], [0.25, -0.2], [0.3, -0.15]]
+  footprint_padding: 0.10
+  plugins:
+    - {name: static_layer, type: "costmap_2d::StaticLayer"}
+    - {name: inflation_layer, type: "costmap_2d::InflationLayer"}
+  static_layer:
+    map_topic: /map_2d
+    track_unknown_space: true
+  inflation_layer:
+    inflation_radius: 1.0
+    cost_scaling_factor: 3.0
+planner:
+  allow_unknown: false
+  use_dijkstra: false

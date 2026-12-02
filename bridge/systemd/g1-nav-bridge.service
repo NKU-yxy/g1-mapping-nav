@@ -1,0 +1,19 @@
+[Unit]
+Description=WK -> Hiking bridge, path mode, sending to 127.0.0.1:47321 (Hiking uses it only in AUTO_NAV)
+Requires=g1-wk-nav.service
+After=g1-wk-nav.service
+PartOf=g1-wk-nav.service
+
+[Service]
+Type=simple
+# roslaunch starts the master; the bridge itself waits for the planner services.
+ExecStartPre=/bin/sleep 5
+ExecStart=/bin/bash @G1_ROOT@/bridge/run_bridge.sh --mode path --send
+KillSignal=SIGINT
+TimeoutStopSec=10
+# A dead bridge = no packets = Hiking nav_stale zero speed within 0.3 s; restarting is safe.
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

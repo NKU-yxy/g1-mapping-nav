@@ -1,0 +1,17 @@
+observation_sources: "2dscan observed_rays"
+2dscan:
+  topic: /corridor_navigation/scan
+  data_type: LaserScan
+  marking: true
+  clearing: false
+  inf_is_valid: false
+  observation_persistence: 0.0
+  expected_update_rate: 0.5
+observed_rays:
+  topic: /corridor_navigation/observed_rays
+  data_type: LaserScan
+  marking: false
+  clearing: true
+  inf_is_valid: false
+  observation_persistence: 0.0
+  expected_update_rate: 0.5

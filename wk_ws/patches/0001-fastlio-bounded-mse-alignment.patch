@@ -1,0 +1,179 @@
+--- a/fastlio2/src/localizer/icp_localizer.cpp
++++ b/fastlio2/src/localizer/icp_localizer.cpp
+@@ -3,6 +3,64 @@
+ 
+ namespace fastlio
+ {
++    namespace
++    {
++        struct EvalMetrics
++        {
++            double bounded_mse = 10.0;
++            double clamped_mse = 10.0;
++            double inlier_ratio = 0.0;
++        };
++
++        EvalMetrics evaluateAlignment(
++            const PointCloudXYZI::Ptr &source,
++            const Eigen::Matrix4f &transform,
++            pcl::search::KdTree<PointType>::Ptr tree,
++            double inlier_dist,
++            double max_eval_dist)
++        {
++            EvalMetrics m;
++            if (!source || source->empty() || !tree)
++                return m;
++            PointCloudXYZI transformed;
++            pcl::transformPointCloud(*source, transformed, transform);
++            std::vector<int> idx(1);
++            std::vector<float> sq_dist(1);
++            const double inlier_sq = inlier_dist * inlier_dist;
++            const double max_eval_sq = max_eval_dist * max_eval_dist;
++            double bounded_sum = 0.0;
++            double clamped_sum = 0.0;
++            std::size_t bounded_cnt = 0;
++            std::size_t inlier_cnt = 0;
++            std::size_t valid_cnt = 0;
++            for (const auto &pt : transformed.points)
++            {
++                if (!std::isfinite(pt.x) || !std::isfinite(pt.y) || !std::isfinite(pt.z))
++                    continue;
++                valid_cnt++;
++                if (tree->nearestKSearch(pt, 1, idx, sq_dist) < 1)
++                    continue;
++                const double d2 = sq_dist[0];
++                clamped_sum += std::min(d2, max_eval_sq);
++                if (d2 <= max_eval_sq)
++                {
++                    bounded_sum += d2;
++                    bounded_cnt++;
++                }
++                if (d2 <= inlier_sq)
++                {
++                    inlier_cnt++;
++                }
++            }
++            if (valid_cnt == 0)
++                return m;
++            m.clamped_mse = clamped_sum / static_cast<double>(valid_cnt);
++            m.inlier_ratio = static_cast<double>(inlier_cnt) / static_cast<double>(valid_cnt);
++            m.bounded_mse = bounded_cnt > 0 ? (bounded_sum / static_cast<double>(bounded_cnt)) : 10.0;
++            return m;
++        }
++    }
++
+     /**
+      * @brief 初始化ICP定位器，加载点云地图并设置粗定位和精定位的目标点云
+      * 
+@@ -64,12 +122,14 @@
+         voxel_rough_filter_.filter(*filterd_point_rough);
+         rough_map_ = addNorm(filterd_point_rough);  // 计算法向量并转换为PointXYZINormal
+         
+-        // 配置粗定位ICP算法
++        // 配置粗定位ICP算法（限制最大对应距离，防止门窗外或未建图远点将位姿拉偏）
+         icp_rough_.setMaximumIterations(rough_iter_);
++        icp_rough_.setMaxCorrespondenceDistance(0.8);
+         icp_rough_.setInputTarget(rough_map_);
+         
+         // 配置精定位ICP算法
+         icp_refine_.setMaximumIterations(refine_iter_);
++        icp_refine_.setMaxCorrespondenceDistance(0.35);
+         icp_refine_.setInputTarget(refine_map_);
+         
+         initialized_ = true;  // 标记初始化完成
+@@ -124,23 +184,37 @@
+         PointCloudXYZI::Ptr align_point(new PointCloudXYZI);  // 配准结果存储点云
+         
+         // === 第二步：粗配准阶段 ===
++        icp_rough_.setMaxCorrespondenceDistance(0.8);
+         icp_rough_.setInputSource(rough_source_norm);
+         icp_rough_.align(*align_point, init_guess.cast<float>());
+ 
+-        score_ = icp_rough_.getFitnessScore();  // 获取粗配准适应度得分
+         if (!icp_rough_.hasConverged())         // 检查粗配准是否收敛
++        {
++            score_ = 10.0;
+             return Eigen::Matrix4d::Zero();
++        }
+ 
+         // === 第三步：精配准阶段 ===
+         // 使用粗配准结果作为精配准的初始估计
++        icp_refine_.setMaxCorrespondenceDistance(0.35);
+         icp_refine_.setInputSource(refine_source_norm);
+         icp_refine_.align(*align_point, icp_rough_.getFinalTransformation());
+         
+-        score_ = icp_refine_.getFitnessScore();  // 获取精配准适应度得分
+-        
+-        // === 第四步：结果验证 ===
++        // === 第四步：结果验证（排除门窗外未建图远点干扰，同时强制最小内点率） ===
+         if (!icp_refine_.hasConverged())  // 检查精配准是否收敛
++        {
++            score_ = 10.0;
+             return Eigen::Matrix4d::Zero();
++        }
++        const EvalMetrics eval = evaluateAlignment(
++            refine_source_norm, icp_refine_.getFinalTransformation(),
++            icp_refine_.getSearchMethodTarget(), 0.25, 0.50);
++        score_ = eval.bounded_mse;
++        if (eval.inlier_ratio < 0.50)
++        {
++            score_ = std::max(score_, 1.0 - eval.inlier_ratio);
++            return Eigen::Matrix4d::Zero();
++        }
+         if (score_ > thresh_)             // 检查适应度得分是否满足要求
+             return Eigen::Matrix4d::Zero();
+             
+@@ -284,6 +358,7 @@
+         bool rough_converge = false;
+         
+         // 遍历所有候选位姿进行粗配准
++        icp_rough_.setMaxCorrespondenceDistance(1.0);
+         for (Eigen::Matrix4f &init_pose : candidates)
+         {
+             icp_rough_.setInputSource(rough_source_norm);
+@@ -293,7 +368,12 @@
+             if (!icp_rough_.hasConverged())
+                 continue;
+                 
+-            double rough_score = icp_rough_.getFitnessScore();
++            const EvalMetrics rough_eval = evaluateAlignment(
++                rough_source_norm, icp_rough_.getFinalTransformation(),
++                icp_rough_.getSearchMethodTarget(), 0.45, 0.90);
++            if (rough_eval.inlier_ratio < 0.45)
++                continue;
++            double rough_score = rough_eval.clamped_mse;
+             
+             // 过滤适应度得分过高的结果
+             if (rough_score > 2 * thresh_)
+@@ -315,18 +395,25 @@
+         }
+             std::cout << "[ICP] Best rough score: " << best_rough_score << std::endl;
+ 
++        icp_refine_.setMaxCorrespondenceDistance(0.35);
+         icp_refine_.setInputSource(refine_source_norm);
+         icp_refine_.align(*align_point, best_rough_transform);
+-        score_ = icp_refine_.getFitnessScore();
+-
+-        std::cout << "[ICP] Refine score: " << score_ << std::endl;
+-
+         if (!icp_refine_.hasConverged()) {
++            score_ = 10.0;
+             std::cout << "[ICP] Refine alignment failed to converge." << std::endl;
+             return Eigen::Matrix4d::Zero();
+         }
+-        if (score_ > thresh_) {
+-            std::cout << "[ICP] Refine alignment score too high." << std::endl;
++        const EvalMetrics refine_eval = evaluateAlignment(
++            refine_source_norm, icp_refine_.getFinalTransformation(),
++            icp_refine_.getSearchMethodTarget(), 0.25, 0.50);
++        score_ = refine_eval.bounded_mse;
++
++        std::cout << "[ICP] Refine score: " << score_ << " inliers: " << refine_eval.inlier_ratio << std::endl;
++
++        if (refine_eval.inlier_ratio < 0.50 || score_ > thresh_) {
++            if (refine_eval.inlier_ratio < 0.50)
++                score_ = std::max(score_, 1.0 - refine_eval.inlier_ratio);
++            std::cout << "[ICP] Refine alignment score too high or inliers too low." << std::endl;
+             return Eigen::Matrix4d::Zero();
+         }
+ 

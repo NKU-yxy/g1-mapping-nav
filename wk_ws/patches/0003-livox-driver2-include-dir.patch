@@ -1,0 +1,10 @@
+--- a/livox_ros_driver2/CMakeLists.txt
++++ b/livox_ros_driver2/CMakeLists.txt
+@@ -146,6 +146,7 @@
+   #---------------------------------------------------------------------------------------
+   target_include_directories(${PROJECT_NAME}_node
+     PUBLIC
++    ${LIVOX_LIDAR_SDK_INCLUDE_DIR}
+     ${catkin_INCLUDE_DIRS}
+     ${PCL_INCLUDE_DIRS}
+     ${APR_INCLUDE_DIRS}

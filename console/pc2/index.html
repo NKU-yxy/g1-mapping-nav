@@ -1,0 +1,405 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>G1 导航与传感器</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#f2f5f4;color:#19363a;font:15px/1.55 "Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif}main{max-width:1550px;margin:auto;padding:20px}header,.bar,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h1{font-size:24px;margin:0}header{margin-bottom:14px}.grid{display:grid;grid-template-columns:minmax(0,2.6fr) minmax(230px,1fr);gap:14px}.card{background:white;border:1px solid #ccdad8;border-radius:10px;overflow:hidden}.bar,footer,.pad{padding:10px 14px}.bar{border-bottom:1px solid #dce4e2}button{padding:5px 9px;background:white;border:1px solid #b6c7c3;border-radius:5px;cursor:pointer}canvas{width:100%;height:57vh;min-height:310px;display:block;touch-action:none;cursor:crosshair}footer{font-size:13px;border-top:1px solid #ddd}.key{display:inline-block;margin-right:10px}aside h2{font-size:15px;margin:0}.sensor{background:#14292e;position:relative;aspect-ratio:16/9;display:grid;place-items:center;color:#b3c2c2}.sensor img{position:absolute;width:100%;height:100%;object-fit:contain}.caption{font-size:13px;color:#546969}.stats{margin-top:12px;display:flex;gap:16px 28px;flex-wrap:wrap}.stats small{display:block;color:#5d7072}.stats b{font-size:17px}#alarm{color:#895022}@media(max-width:850px){.grid{grid-template-columns:1fr}aside{display:grid;grid-template-columns:1fr 1fr}canvas{height:48vh}}.viewport{position:relative;overflow:hidden}.viewport canvas,.sensor{cursor:grab;touch-action:none}.viewport.dragging canvas,.sensor.dragging{cursor:grabbing}.sensor img{pointer-events:none;user-select:none}.map-note{position:absolute;top:10px;left:10px;background:#fff3d9;color:#673f0c;padding:4px 10px;border:1px solid #e1c69a;border-radius:4px;pointer-events:none}.bar select{font:inherit;padding:3px}.sensor img,#radar{transform-origin:0 0}.sensor img{inset:0}.scan-line{display:flex;align-items:center;gap:9px;flex-wrap:wrap}[hidden]{display:none!important}.cloud-legend{font-size:13px;color:#415c60}.cloud-legend b{margin-right:9px}.cloud-legend label{white-space:nowrap}.bar select{border:1px solid #b5c6c4;border-radius:4px;background:white}
+.map-tools{display:flex;gap:9px 14px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.map-tools select,.map-dialog input{font:inherit;border:1px solid #afc2be;border-radius:5px;padding:5px 8px}
+.map-tools select{max-width:min(340px,65vw)}button:disabled{cursor:default;opacity:.58}
+.map-dialog{padding:0;border:1px solid #bfd0cb;color:#19363a;border-radius:10px;width:min(460px,94vw)}
+.map-dialog::backdrop{background:#14292e75}.map-dialog form{padding:18px 22px}
+.map-dialog h2{font-size:19px;margin:0}.map-dialog label{display:grid;gap:3px;margin:10px 0}.map-dialog input{width:100%}.map-dialog p{color:#426064;font-size:14px}
+.dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:15px}.primary{background:#146b62;color:white;border-color:#146b62}
+.map-feedback{font-size:14px;color:#5c4e32}.map-feedback:empty{display:none}
+</style>
+<main><header><h1>G1 导航与传感器</h1><strong id="health">连接中</strong></header>
+<section class="card pad map-tools" aria-label="地图管理">
+ <strong id="currentMap">当前地图加载中</strong>
+ <label>地图库 <select id="library" aria-label="地图库"></select></label>
+ <button id="activateMap" disabled>切换地图</button><button id="openImport">导入地图</button>
+ <button id="connectMap" hidden>连接机器人预览</button><button id="openOrigin" hidden>设置初始位姿</button>
+ <output id="mapFeedback" class="map-feedback" aria-live="polite"></output>
+ <div id="originTools" hidden style="flex-basis:100%;padding:8px 0;border-top:1px solid #ccdad8">
+   <strong id="originStep" aria-live="polite"></strong> <output id="originValues"></output>
+   <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
+     <button id="applyPick" class="primary" disabled>确认初始位姿</button><button id="redoPick">重新点选</button>
+     <button id="editPick">输入数值</button><button id="cancelPick">取消</button>
+   </div>
+ </div>
+</section>
+<dialog id="importDialog" class="map-dialog"><form id="importForm">
+ <h2>导入场地地图</h2><p>选择同一坐标系下的三维点云和 ROS 栅格地图。</p>
+ <label>地图名称<input name="name" required maxlength="80" placeholder="例如：一楼大厅"></label>
+ <label>三维点云<input name="cloud" type="file" accept=".pcd,.ply" required></label>
+ <label>栅格配置<input name="yaml" type="file" accept=".yaml,.yml" required></label>
+ <label>配置对应的栅格图<input name="image" type="file" accept=".pgm,.png" required></label>
+ <output id="importFeedback" class="map-feedback" aria-live="polite"></output>
+ <div class="dialog-actions"><button type="button" id="closeImport">关闭</button><button type="submit" id="saveMap" class="primary">保存到地图库</button></div>
+</form></dialog>
+<dialog id="originDialog" class="map-dialog"><form id="originForm">
+ <h2>设置机器人初始位姿</h2><p id="originGuide">输入机器人在当前地图中的实际位置和朝向。角度从地图 X 正向逆时针计算。</p>
+ <label>X（米）<input name="x" required type="number" step="any"></label>
+ <label>Y（米）<input name="y" required type="number" step="any"></label>
+ <label>朝向（度）<input name="angle" required type="number" step="any"></label>
+ <label>当地地面高度 Z（米，可选）<input name="floor_z" type="number" step="any" placeholder="按当前地图坐标填写"></label>
+ <output id="originFeedback" class="map-feedback" aria-live="polite"></output><div class="dialog-actions"><button type="button" id="closeOrigin">关闭</button><button id="setOrigin" type="submit">预览箭头</button><button id="submitOriginNow" type="button" class="primary">直接确认位姿</button></div>
+</form></dialog>
+<section class="card pad" style="margin-bottom:12px"><div class="bar"><strong id="runMsg">等待连接</strong><div><button id="go" disabled>开始导航</button> <button id="halt" style="background:#a62826;color:white;padding:9px 20px">停止导航</button></div></div><small id="bridgeInfo">等待读取导航桥状态</small></section><div class="grid"><section class="card"><div class="bar"><span id="viewGuide"></span><div><label>视图 <select id="viewMode"><option value="3d" selected>三维点云</option><option value="2d">二维点云俯视</option><option value="grid">栅格图</option></select></label> <label>雷达图层 <select id="layer"><option value="filtered" selected>规划用去地面扫描</option><option value="raw">原始扫描</option></select></label> <button id="near">机器人附近</button> <button id="all">整张地图</button></div></div><div class="viewport" id="mapViewport"><canvas id="mapCanvas" hidden></canvas><canvas id="cloudCanvas"></canvas><span id="mapNote" class="map-note" hidden></span></div><div class="pad cloud-legend" id="cloudLegend"><label><input type="checkbox" id="background3d" checked> 三维底图</label>　<b style="color:#337d70">● 近地</b><b style="color:#906428">● 中部</b><b style="color:#a44420">● 高处</b><span id="cloudHint"></span></div><footer><div><b class="key" style="color:#007a70">━ 规划</b><b class="key" style="color:#a33d91">━ 实测轨迹</b><b class="key" style="color:#307bd2">• 雷达扫描</b><b style="color:#cb571b">● 目标</b></div><span id="msg">点击只计算路线</span></footer></section>
+<aside class="card"><div><div class="pad"><h2>深度相机</h2><span class="caption" id="depthLabel">等待读数</span></div><div class="sensor">未收到深度帧<img hidden id="depthImg"></div></div><div><div class="pad"><h2>彩色相机</h2><span class="caption" id="rgbLabel">等待读数</span></div><div class="sensor">未收到彩色帧<img hidden id="rgbImg"></div></div><div><div class="pad"><h2>雷达平面扫描</h2></div><div class="viewport" id="radarViewport"><canvas id="radar" style="width:100%;height:108px;min-height:0;cursor:grab"></canvas></div></div></aside></div>
+<div class="card pad stats"><div><small>Hiking 状态</small><b id="phase">—</b></div><div><small>位置（米） / 朝向</small><b id="pose">—</b></div><div><small>规划长度</small><b id="len">—</b></div><div><small>雷达扫描</small><b id="scan">—</b></div><div><small>速度指令</small><b id="cmd">—</b></div><span id="alarm"></span></div></main>
+<script src="/cloud3d.js"></script>
+<script>
+const E=id=>document.getElementById(id),cv=E('mapCanvas'),g=cv.getContext('2d'),img=new Image();
+let mapEntries=[],activeId=null,switching=false,working=false,connected=false,received=0,off=true,s={};
+let mx=0,my=0,span=9,W,H,k,fitNext=true;
+function selectedMap(){return mapEntries.find(m=>m.id===activeId)}
+function mapGrid(){
+ const grid=selectedMap()?.grid||s.map;
+ return grid?.length===5?[...grid,s.map_yaw||0]:grid
+}
+function mapCorners(grid){
+ const [x,y,r,w,h,t=0]=grid,c=Math.cos(t),u=Math.sin(t);
+ return [[0,0],[w*r,0],[0,h*r],[w*r,h*r]].map(([a,b])=>[x+c*a-u*b,y+u*a+c*b])
+}
+function gridExtent(grid){
+ const corners=mapCorners(grid),xs=corners.map(p=>p[0]),ys=corners.map(p=>p[1]);
+ return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]
+}
+function fitGrid(){
+ const grid=mapGrid();if(!grid||!cv.clientWidth||!cv.clientHeight)return;
+ const bounds=E('viewMode').value==='2d'&&cloudView.bounds;
+ const [x,y,X,Y]=bounds?[...bounds[0].slice(0,2),...bounds[1].slice(0,2)]:gridExtent(grid);
+ mx=(x+X)/2;my=(y+Y)/2;span=1.08*Math.max(X-x,(Y-y)*cv.clientWidth/cv.clientHeight,.2);fitNext=false
+}
+const xy=(x,y)=>[(x-mx)*k+W/2,H/2-(y-my)*k],world=(x,y)=>[(x-W/2)/k+mx,(H/2-y)/k+my];
+const cloudView=new CloudView(E('cloudCanvas'));
+const is3D=()=>E('viewMode').value==='3d';
+function switchView(){
+ const pathKey=document.querySelector('footer .key'),dark=E('viewMode').value==='2d';
+ pathKey.style.color=dark?'#946700':'#007a70';
+ const active=is3D();cv.hidden=active;E('cloudCanvas').hidden=!active;E('cloudLegend').hidden=!active;
+ E('viewGuide').textContent=active?'左键旋转 · 右键或 Shift 拖动平移 · 滚轮局部缩放':'单击选点 · 按住拖动 · 滚轮局部缩放';
+ E('msg').textContent=active?'在二维点云俯视或栅格图中可点选目标':'点击只计算路线';
+ refreshLayer();
+}
+E('viewMode').onchange=switchView;
+E('background3d').onchange=()=>cloudView.draw();
+const reasons={
+ ambiguous_or_unsupported_floor:'地面高差或支撑不足',competing_lower_surface:'发现更低的表面',
+ missing_independent_floor_reference:'当前位置缺少实测地面参考',insufficient_ground_samples:'地面点不足',
+ map_height_inconsistent:'定位高度不匹配',icp_not_tracking:'等待地图定位',stale_icp:'定位已过期',
+ cloud_timeout:'点云中断',stale_cloud:'点云已过期',starting:'等待首帧'
+};
+function currentLayer(){
+ const elapsed=(performance.now()-received)/1000;
+ if(off)return {label:connected?'连接中断':'离线地图预览',points:[]};
+ if(E('layer').value==='raw'){
+   const valid=Array.isArray(s.scan)&&s.scan_age+elapsed<1;
+   return {valid,points:valid?s.scan:[],pose:s.pose,label:valid?'原始扫描':'原始扫描未更新'};
+ }
+ const f=s.filtered;
+ if(!f?.valid)return {points:[],label:'本帧过滤无效 · '+(reasons[f?.reason]||f?.reason||'等待读数')};
+ if(!Number.isFinite(f.age)||f.age+elapsed>=.5)return {points:[],label:'本帧过滤无效 · 扫描已过期'};
+ return {valid:true,points:f.scan,pose:f.pose,label:'规划用去地面扫描'};
+}
+function refreshLayer(){
+ const layer=currentLayer();
+ E('mapNote').hidden=!!layer.valid;
+ E('mapNote').textContent=layer.label;
+ E('scan').textContent=layer.valid?layer.label+' · '+layer.points.length+' 点':layer.label;
+ draw();radar();
+}
+E('layer').onchange=refreshLayer;
+function radar(){let c=E('radar'),b=c.getContext('2d'),w=c.width=360,h=c.height=158;b.fillStyle='#10292f';b.fillRect(0,0,w,h);b.strokeStyle='#365257';for(let rr of [28,56,84]){b.beginPath();b.arc(180,120,rr,0,2*Math.PI);b.stroke()}b.fillStyle='#83d6fd';for(let [x,y] of currentLayer().points)b.fillRect(180-y*28,120-x*28,2.3,2.3);b.fillStyle='#eee';b.fillText('前方 ↑   每圈 1 米',10,16);b.beginPath();b.moveTo(180,113);b.lineTo(176,123);b.lineTo(184,123);b.fill()}
+function line(pts,col,w){if(!pts?.length)return;g.beginPath();pts.forEach(([x,y],i)=>i?g.lineTo(...xy(x,y)):g.moveTo(...xy(x,y)));g.strokeStyle=col;g.lineWidth=w;g.stroke()}
+const topCanvas=document.createElement('canvas');
+let topCache=null;
+function drawPointMap(d){
+ const points=cloudView.map;
+ if(!points)return;
+ const state=[points,W,H,d,mx,my,span];
+ if(!topCache||state.some((v,i)=>v!==topCache[i])){
+   topCanvas.width=cv.width;topCanvas.height=cv.height;
+   const ctx=topCanvas.getContext('2d'),unit=cloudView.mapScale;
+   ctx.setTransform(d,0,0,d,0,0);
+   ctx.fillStyle='#67e3d2';
+   const size=Math.max(1,Math.min(2.8,k*.024));
+   for(let i=0;i<points.length;i+=3){
+     const px=(points[i]*unit-mx)*k+W/2,py=H/2-(points[i+1]*unit-my)*k;
+     if(px>=0&&px<W&&py>=0&&py<H)ctx.fillRect(px-size/2,py-size/2,size,size);
+   }
+   topCache=state;
+ }
+ g.drawImage(topCanvas,0,0,W,H);
+}
+function draw(){
+ if(is3D()){cloudView.draw();return}
+ W=cv.clientWidth;H=cv.clientHeight;if(!W||!H)return;
+ if(fitNext)fitGrid();
+ k=W/span;
+ const d=devicePixelRatio||1,top=E('viewMode').value==='2d';
+ if(cv.width!==Math.round(W*d)||cv.height!==Math.round(H*d)){cv.width=Math.round(W*d);cv.height=Math.round(H*d)}
+ g.setTransform(d,0,0,d,0,0);g.fillStyle=top?'#101b29':'#e4e9e8';g.fillRect(0,0,W,H);
+ if(top){drawPointMap(d)}
+ else if(mapGrid()&&img.naturalWidth){
+   const [ox,oy,res,w,h,yaw=0]=mapGrid();
+   g.save();g.translate(...xy(ox,oy));g.rotate(-yaw);g.imageSmoothingEnabled=false;
+   g.drawImage(img,0,-h*res*k,w*res*k,h*res*k);g.restore();
+ }
+const layer=currentLayer();if(layer.valid&&layer.pose&&s.loc){let [x,y,t]=layer.pose,c=Math.cos(t),u=Math.sin(t);g.fillStyle=top?'#69a8ff':'#4584cb';for(let [a,b] of layer.points){let [i,j]=xy(x+c*a-u*b,y+u*a+c*b);g.fillRect(i-1.4,j-1.4,2.8,2.8)}}
+if(s.control?.planned||s.control?.active)line(s.path,top?'#ffdc70':'#007a70',3.8);line(s.track,top?'#e8a1d9':'#a33d91',3);
+if(s.goal&&(s.control?.planned||s.control?.active)){g.beginPath();g.arc(...xy(...s.goal),6,0,7);g.fillStyle='#cb571b';g.fill()}
+if(s.pose){g.save();g.translate(...xy(...s.pose));g.rotate(-s.pose[2]);g.beginPath();g.moveTo(14,0);g.lineTo(-8,-7);g.lineTo(-4,0);g.lineTo(-8,7);g.closePath();g.fillStyle=s.loc&&!off?'#132b43':'#888';g.fill();g.strokeStyle='white';g.lineWidth=1.3;g.stroke();g.restore()}
+drawOriginCandidate();
+const scalePower=10**Math.floor(Math.log10(span*.13));let m=[5,2,1].find(n=>n*scalePower<=span*.13)*scalePower;g.fillStyle='white';g.fillRect(10,H-31,m*k+15,24);g.fillStyle='#263b42';g.fillText(m+' 米',16,H-18);g.fillRect(16,H-13,m*k,2)}
+E('near').onclick=()=>{if(is3D()){cloudView.reset();draw();return}if(!s.pose||!s.loc)return;mx=s.pose[0];my=s.pose[1];span=8;fitNext=false;draw()};E('all').onclick=()=>{if(is3D()){cloudView.reset(true);draw();return}fitGrid();draw()};function wheelFactor(e){
+ const units=e.deltaMode===1?16:e.deltaMode===2?cv.clientHeight:1;
+ return Math.exp(Math.max(-1,Math.min(1,e.deltaY*units*.002)));
+}
+function attachViewport(element, pan, zoom, click, reset){
+ let drag=null;
+ element.addEventListener('contextmenu',e=>e.preventDefault());
+ element.addEventListener('wheel',e=>{
+   e.preventDefault();
+   if(drag)return;
+   const b=element.getBoundingClientRect();
+   zoom(e.clientX-b.left,e.clientY-b.top,wheelFactor(e));
+ },{passive:false});
+ element.addEventListener('pointerdown',e=>{
+   if(drag||!e.isPrimary||![0,1,2].includes(e.button))return;
+   e.preventDefault();
+   drag={id:e.pointerId,startX:e.clientX,startY:e.clientY,x:e.clientX,y:e.clientY,moved:false,button:e.button};
+   element.setPointerCapture(e.pointerId);
+ });
+ function move(e){
+   if(!drag||drag.id!==e.pointerId)return;
+   if(!drag.moved&&Math.hypot(e.clientX-drag.startX,e.clientY-drag.startY)<5)return;
+   drag.moved=true;element.classList.add('dragging');
+   pan(e.clientX-drag.x,e.clientY-drag.y,e,drag.button);
+   drag.x=e.clientX;drag.y=e.clientY;
+ }
+ function cancel(){drag=null;element.classList.remove('dragging')}
+ element.addEventListener('pointermove',move);
+ element.addEventListener('pointerup',e=>{
+   if(!drag||drag.id!==e.pointerId)return;
+   move(e);
+   const select=!drag.moved&&drag.button===0;
+   cancel();
+   if(select&&click)click(e);
+ });
+ for(const event of ['pointercancel','lostpointercapture'])element.addEventListener(event,cancel);
+ if(reset)element.addEventListener('dblclick',reset);
+}
+function panMap(dx,dy,e,button){if(is3D()){cloudView.pan(dx,dy,e,button);return}mx-=dx/k;my+=dy/k;draw()}
+function zoomMap(px,py,factor){
+ if(is3D()){cloudView.zoom(px,py,factor);return}
+ const [anchorX,anchorY]=world(px,py);
+ const grid=mapGrid(),size=grid?Math.max(grid[3],grid[4])*grid[2]:100;span=Math.max(.25,Math.min(Math.max(100,size*12),span*factor));
+ const nextK=W/span;
+ mx=anchorX-(px-W/2)/nextK;my=anchorY+(py-H/2)/nextK;
+ draw();
+}
+function sensorViewport(frame,content){
+ let scale=1,x=0,y=0;
+ function paint(){content.style.transform='translate('+x+'px,'+y+'px) scale('+scale+')'}
+ attachViewport(frame,(dx,dy)=>{x+=dx;y+=dy;paint()},(px,py,factor)=>{
+   const next=Math.max(1,Math.min(12,scale/factor)),ratio=next/scale;
+   x=px-(px-x)*ratio;y=py-(py-y)*ratio;scale=next;paint();
+ },null,()=>{x=0;y=0;scale=1;paint()});
+ frame.title='拖动平移，滚轮局部缩放，双击复位';
+}
+document.querySelectorAll('.sensor').forEach(frame=>sensorViewport(frame,frame.querySelector('img')));
+sensorViewport(E('radarViewport'),E('radar'));
+let originPick=null;
+function cancelOriginPick(redraw=true){
+ originPick=null;E('originTools').hidden=true;
+ if(E('originDialog').open)E('originDialog').close();
+ if(redraw){mapButtons();if(s.control)updateControls();draw()}
+}
+function canSubmitOrigin(p){
+ return !working&&connected&&!!s.fresh&&p&&p.yaw!==null&&p.id===s.map_id&&!s.control?.active&&s.control?.bridge==='导航桥未连接'
+}
+function originMessage(){
+ if(!originPick)return;
+ E('originTools').hidden=false;
+ const p=originPick;
+ E('originStep').textContent=p.x===null?(is3D()?'请切换到「二维点云俯视」或「栅格图」标点，或点下方「输入数值」。':'第一点：对照门或墙角，点击机器人实际站立的位置。'):
+   p.yaw===null?(is3D()?'请切回二维视图点击机身正前方指示朝向，或点「输入数值」。':'第二点：从刚选的位置，点击机身正前方的一个点。'):
+   !connected?'候选箭头已画出。请先点击上方「连接机器人预览」，连接后再点「确认初始位姿」。':
+   !s.fresh?'候选箭头已画出。正在等待机载状态更新。':
+   s.control?.bridge!=='导航桥未连接'?'确认初始位姿前，请先停止导航并关闭 02_打开导航桥 窗口。':'核对候选箭头的位置和朝向，再点击「确认初始位姿」。';
+ const value=p.x===null?'':('X '+p.x.toFixed(2)+' 米，Y '+p.y.toFixed(2)+' 米'+(p.yaw===null?'':'，朝向 '+(p.yaw*180/Math.PI).toFixed(1)+'°'));
+ E('originValues').textContent=value;
+ E('applyPick').disabled=!canSubmitOrigin(p);
+ E('applyPick').title=!connected?'请先点击连接机器人预览':s.control?.bridge!=='导航桥未连接'?'请先关闭导航桥':'';
+ E('submitOriginNow').disabled=working||!connected||!s.fresh||p.id!==s.map_id||!!s.control?.active||s.control?.bridge!=='导航桥未连接';
+ for(const id of ['redoPick','editPick','cancelPick'])E(id).disabled=working
+}
+function drawOriginCandidate(){
+ const p=originPick;if(!p||p.x===null||is3D())return;
+ const [x,y]=xy(p.x,p.y);g.save();g.translate(x,y);
+ g.strokeStyle='#793b00';g.lineWidth=2;g.fillStyle='#ffb642';g.beginPath();g.arc(0,0,6,0,2*Math.PI);g.fill();g.stroke();
+ if(p.yaw!==null){
+   g.rotate(-p.yaw);g.beginPath();g.moveTo(5,-3);g.lineTo(26,-3);g.lineTo(26,-8);g.lineTo(39,0);g.lineTo(26,8);g.lineTo(26,3);g.lineTo(5,3);g.closePath();g.fill();g.stroke();g.rotate(p.yaw)
+ }
+ g.font='bold 13px "Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif';g.lineWidth=3;g.strokeStyle='#372719';g.fillStyle='#ffd589';g.strokeText('候选位姿',9,-11);g.fillText('候选位姿',9,-11);g.restore()
+}
+function pickOriginAt(e){
+ if(!originPick||working||is3D()||!Number.isFinite(k)||k<=0)return;
+ const rect=cv.getBoundingClientRect(),[x,y]=world(e.clientX-rect.left,e.clientY-rect.top),p=originPick;
+ if(p.x===null){
+   p.x=x;p.y=y
+ }else if(p.yaw===null){
+   if(Math.hypot(x-p.x,y-p.y)*k<5){E('mapFeedback').textContent='请在距第一点更远的位置指示朝向。';return}
+   p.yaw=Math.atan2(y-p.y,x-p.x)
+ }else return;
+ E('mapFeedback').textContent='';originMessage();draw()
+}
+function viewportClick(e){if(originPick){pickOriginAt(e);return}selectGoal(e)}
+attachViewport(E('mapViewport'),panMap,zoomMap,viewportClick);
+E('viewMode').addEventListener('change',()=>{if(originPick){originMessage();draw()}});
+async function selectGoal(e){if(is3D()||off||!s.loc||!s.map||switching||s.map_id!==activeId)return;let rect=cv.getBoundingClientRect(),[x,y]=world(e.clientX-rect.left,e.clientY-rect.top);try{let r=await fetch('/goal',{method:'POST',headers:{'Content-Type':'application/json','X-G1-Operator':'1'},body:JSON.stringify({x,y,map_id:activeId})}),j=await r.json();E('msg').textContent=r.ok?'已规划，目标 ('+x.toFixed(2)+', '+y.toFixed(2)+') 米':'规划失败 · '+j.error}catch{E('msg').textContent='规划服务未连接'}};
+const owner=crypto.randomUUID();let pending=false,approved=false;
+async function post(path,data){
+ let r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-G1-Operator':'1'},body:JSON.stringify(data),signal:AbortSignal.timeout(2000)});
+ let j=await r.json();if(!r.ok)throw Error(j.error||'请求失败');return j
+}
+function updateControls(){
+ let c=s.control;E('runMsg').textContent=c.message;E('bridgeInfo').textContent='导航桥 · '+c.bridge;
+ E('go').disabled=!!originPick||working||switching||!activeId||s.map_id!==activeId||pending||s.revision!==c.revision||!c.eligible||!s.loc||off||s.phase!=='AUTO_NAV'||!s.depth;
+ E('alarm').textContent=c.active?'保持页面在前台，可随时停止':c.scan_issue|| (s.phase!=='AUTO_NAV'?'Hiking 未进入 AUTO_NAV，仅可预览规划':!s.depth?'深度未就绪':!c.eligible&&c.planned?'请核对导航桥、净空和实时避障状态':'');
+}
+E('go').onclick=async()=>{
+ if(originPick||working||E('go').disabled)return;
+ let rev=s.revision;
+ if(!s.goal || !rev || rev!==s.control.revision || !confirm('开始沿当前显示路线行走到 ('+s.goal.map(v=>v.toFixed(2)).join(', ')+') 米？'))return;
+ pending=true;approved=true;E('go').disabled=true;
+ try{await post('/start',{revision:rev,owner,map_id:activeId})}catch(e){approved=false;E('msg').textContent=e.message}
+ finally{pending=false}
+};
+E('halt').onclick=async()=>{approved=false;E('go').disabled=true;try{await post('/stop',{});E('msg').textContent='取消已受理，请看导航桥反馈'}catch(e){E('msg').textContent='未收到停止回执，请使用现场急停'}};
+setInterval(()=>{if(approved && !document.hidden)post('/beat',{owner}).catch(()=>{})},350);
+function leave(){if(approved){approved=false;fetch('/stop',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json','X-G1-Operator':'1'},body:'{}'}).catch(()=>{})}}
+window.addEventListener('pagehide',leave);document.addEventListener('visibilitychange',()=>{if(document.hidden)leave()});
+function mapButtons(){
+ const busy=switching||working||pending||approved||!!s.control?.active;
+ E('library').disabled=busy||!!originPick||!activeId;
+ E('activateMap').disabled=busy||!!originPick||!activeId||!E('library').value||E('library').value===activeId;
+ E('openImport').disabled=busy||!!originPick;
+ E('connectMap').hidden=connected||!activeId;E('connectMap').disabled=busy;
+ E('openOrigin').hidden=!activeId;E('openOrigin').disabled=busy||!!originPick;
+ originMessage();
+ E('near').disabled=!connected||!s.loc;
+}
+async function mapRequest(url,options={}){
+ const r=await fetch(url,{cache:'no-store',...options});
+ let data;try{data=await r.json()}catch{throw Error('地图服务未返回有效响应')}
+ if(!r.ok)throw Error(data.error||'地图操作失败');return data
+}
+function mapAction(url,body){
+ return mapRequest(url,{method:'POST',headers:{'Content-Type':'application/json','X-G1-Operator':'1'},body:JSON.stringify(body)})
+}
+async function loadMaps(prefer){
+ const data=await mapRequest('/maps'),newId=data.active;
+ if(!Array.isArray(data.maps)||!data.maps.some(m=>m.id===newId))throw Error('未取得当前地图');
+ if(activeId!==null&&activeId!==newId){location.reload();return}
+ const firstLoad=activeId===null;
+ activeId=newId;mapEntries=data.maps;
+ const selector=E('library'),previous=prefer||selector.value||activeId;
+ selector.replaceChildren(...mapEntries.map(m=>new Option(m.name,m.id)));
+ selector.value=mapEntries.some(m=>m.id===previous)?previous:activeId;
+ E('currentMap').textContent='当前地图 · '+selectedMap().name;
+ if(firstLoad){
+   const query='?map_id='+encodeURIComponent(activeId);
+   img.src='/map.png'+query;cloudView.loadMap(selectedMap(),query).then(draw);fitNext=true;draw()
+ }
+ mapButtons()
+}
+E('library').onchange=mapButtons;
+E('openImport').onclick=()=>{E('importFeedback').textContent='';E('importDialog').showModal()};
+E('closeImport').onclick=()=>E('importDialog').close();
+E('closeOrigin').onclick=()=>E('originDialog').close();
+E('importDialog').oncancel=E('originDialog').oncancel=e=>{if(working)e.preventDefault()};
+E('importForm').onsubmit=async e=>{
+ e.preventDefault();if(working)return;
+ const form=e.currentTarget,data=new FormData(form);data.set('name',data.get('name').trim());
+ if(!data.get('name')){E('importFeedback').textContent='请填写地图名称';return}
+ working=true;mapButtons();E('saveMap').disabled=E('closeImport').disabled=true;E('importFeedback').textContent='正在读取点云和栅格图…';
+ try{
+   const out=await mapRequest('/maps/import',{method:'POST',headers:{'X-G1-Operator':'1'},body:data});
+   await loadMaps(out.id||out.map?.id);
+   E('mapFeedback').textContent='地图已保存。点击「切换地图」可打开新图。';form.reset();E('importDialog').close()
+ }catch(err){E('importFeedback').textContent=err.message}
+ finally{working=false;E('saveMap').disabled=E('closeImport').disabled=false;mapButtons()}
+};
+E('activateMap').onclick=async()=>{
+ const id=E('library').value;if(E('activateMap').disabled)return;
+ switching=true;mapButtons();E('go').disabled=true;E('mapFeedback').textContent='正在切换地图…';
+ try{await mapAction('/maps/activate',{id});location.reload()}
+ catch(err){E('mapFeedback').textContent=err.message;switching=false;mapButtons()}
+};
+E('connectMap').onclick=async()=>{
+ if(E('connectMap').disabled)return;working=true;mapButtons();E('mapFeedback').textContent='正在连接机器人预览…';
+ try{const result=await mapAction('/maps/connect',{id:activeId});E('mapFeedback').textContent=result.message||'已打开机器人预览。'}
+ catch(err){E('mapFeedback').textContent=err.message}finally{working=false;mapButtons()}
+};
+E('openOrigin').onclick=()=>{
+ if(E('openOrigin').disabled)return;
+ if(is3D()){E('viewMode').value='2d';switchView()}
+ originPick={id:activeId,x:null,y:null,yaw:null,floor:null};
+ E('go').disabled=true;E('mapFeedback').textContent=connected?'':'连接机器人预览后即可提交。';
+ mapButtons();draw()
+};
+E('redoPick').onclick=()=>{
+ if(!originPick||working)return;
+ Object.assign(originPick,{x:null,y:null,yaw:null,floor:null});E('mapFeedback').textContent='';originMessage();draw()
+};
+E('cancelPick').onclick=()=>{if(!working){E('mapFeedback').textContent='';cancelOriginPick()}};
+E('editPick').onclick=()=>{
+ if(!originPick||working)return;
+ const form=E('originForm');form.reset();E('originFeedback').textContent='';
+ const p=originPick;
+ for(const [key,v] of [['x',p.x],['y',p.y],['angle',p.yaw===null?null:p.yaw*180/Math.PI],['floor_z',p.floor]]){
+   if(v!==null)form.elements[key].value=Number(v.toFixed(5))
+ }
+ E('originDialog').showModal()
+};
+function applyOriginForm(form){
+ if(!form.reportValidity())return false;
+ const vals=form.elements;
+ Object.assign(originPick,{x:vals.x.valueAsNumber,y:vals.y.valueAsNumber,yaw:vals.angle.valueAsNumber*Math.PI/180,
+   floor:vals.floor_z.value===''?null:vals.floor_z.valueAsNumber});
+ return true
+}
+E('originForm').onsubmit=e=>{
+ e.preventDefault();if(!originPick||working||s.control?.active)return;
+ if(!applyOriginForm(e.currentTarget))return;
+ E('originDialog').close();originMessage();draw()
+};
+async function submitOriginPick(){
+ if(!originPick||!canSubmitOrigin(originPick))return;
+ const p=originPick,args={id:p.id,x:p.x,y:p.y,yaw:p.yaw};
+ if(p.floor!==null)args.floor_z=p.floor;
+ working=true;mapButtons();E('mapFeedback').textContent='正在将实时点云与所选位置配准…';
+ try{
+   await mapAction('/maps/origin',args);
+   // Discard the old local plan before enabling controls; the server invalidates it on registration.
+   s.goal=null;s.path=[];s.revision=null;
+   let verified=null;
+   try{const latest=await mapRequest('/state',{signal:AbortSignal.timeout(3000)});
+     if(latest.map_id===p.id&&latest.connected&&latest.fresh&&latest.loc&&latest.pose){verified=latest.pose}
+   }catch{}
+   E('mapFeedback').textContent=verified?'定位已建立，实测 X '+verified[0].toFixed(2)+' 米，Y '+verified[1].toFixed(2)+' 米，朝向 '+(verified[2]*180/Math.PI).toFixed(1)+'°。':'位姿已提交，等待当前地图的定位反馈。';
+   cancelOriginPick()
+ }catch(err){E('mapFeedback').textContent=err.message}finally{working=false;mapButtons()}
+}
+E('applyPick').onclick=submitOriginPick;
+E('submitOriginNow').onclick=async()=>{
+ if(!originPick||working||s.control?.active)return;
+ if(!connected||!s.fresh){E('originFeedback').textContent='请先关闭弹窗并点击「连接机器人预览」';return}
+ if(s.control?.bridge!=='导航桥未连接'){E('originFeedback').textContent='请先关闭导航桥窗口再提交初始位姿';return}
+ if(!applyOriginForm(E('originForm')))return;
+ E('originDialog').close();originMessage();draw();
+ await submitOriginPick()
+};
+async function poll(){const began=performance.now();try{s=await (await fetch('/state',{cache:'no-store',signal:AbortSignal.timeout(2200)})).json();if(activeId&&s.map_id&&s.map_id!==activeId){location.reload();return}
+received=began;connected=!!s.connected;off=!s.fresh||!connected;mapButtons();E('health').textContent=!connected?'离线地图预览':s.loc&&!off?'● 定位更新中':'定位未更新';E('pose').textContent=s.pose?s.pose.slice(0,2).map(x=>x.toFixed(2)).join('，')+' / '+(s.pose[2]*180/Math.PI).toFixed(0)+'°':'—';E('phase').textContent=({DEPTH_HOLD:'深度保护',MANUAL_HIKING:'手动 Hiking'})[s.phase]||s.phase||'—';updateControls();E('cmd').textContent=s.control.velocity?s.control.velocity[0].toFixed(2)+' m/s · '+s.control.velocity[1].toFixed(2)+' rad/s':'—';E('len').textContent=s.path?.length?s.path.reduce((v,p,i,a)=>v+(i?Math.hypot(p[0]-a[i-1][0],p[1]-a[i-1][1]):0),0).toFixed(2)+' 米':'—';
+for(let n of ['depth','rgb']){let a=s.images[n],i=E(n+'Img');i.hidden=a==null;E(n+'Label').textContent=a==null?'当前无画面':a>2?'已停更 · 最后一帧 '+Math.round(a)+' 秒前':n==='depth'?'实时 · 暖色近，冷色远，黑色无效':'实时';if(a!=null&&(a<2||!i.getAttribute('src')))i.src='/'+n+'.jpg?t='+Date.now()}}catch{off=true;connected=false;mapButtons();E('go').disabled=true;E('bridgeInfo').textContent='连接中断，停车状态未知';E('health').textContent='连接中断 · 显示最后记录';E('depthLabel').textContent=E('rgbLabel').textContent='连接中断';E('scan').textContent='未更新'}refreshLayer();setTimeout(poll,180)}setInterval(()=>{if(is3D()&&performance.now()-received>500){cloudView.draw();return}if(!currentLayer().valid&&E('mapNote').hidden)refreshLayer()},100);img.onload=draw;window.onresize=draw;switchView();loadMaps().catch(err=>{E('currentMap').textContent='地图库未就绪';E('mapFeedback').textContent=err.message}).finally(poll)</script></html>
+

@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hiking 导航 · 下发目标</title>
+<style>
+  :root {
+    --bg: #0b1622; --panel: #122233; --panel2: #18304a; --line: #24405c;
+    --text: #dbe6ef; --dim: #8ea3b6; --cyan: #2ec5d3; --amber: #f0a73a;
+    --red: #e5534b; --green: #3fb950;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 8px 14px;
+    border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
+  header input { width: 260px; }
+  .badge { padding: 2px 9px; border-radius: 10px; font-size: 12px; background: var(--panel2); color: var(--dim);
+    white-space: nowrap; }
+  .badge.ok { background: rgba(63,185,80,.18); color: var(--green); }
+  .badge.warn { background: rgba(240,167,58,.18); color: var(--amber); }
+  .badge.bad { background: rgba(229,83,75,.2); color: var(--red); }
+  .spacer { flex: 1; }
+  main { display: flex; height: calc(100% - 47px); }
+  #mapwrap { position: relative; flex: 1; min-width: 0; background: #0e1c2a; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #cursor { position: absolute; left: 10px; bottom: 8px; color: var(--dim); font: 12px ui-monospace, Menlo, monospace;
+    background: rgba(11,22,34,.75); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
+  #hint { position: absolute; left: 10px; top: 46px; color: var(--dim); font-size: 12px;
+    background: rgba(11,22,34,.75); padding: 4px 8px; border-radius: 4px; pointer-events: none; max-width: 560px; }
+  #maptools { position: absolute; right: 10px; top: 8px; display: flex; gap: 6px; }
+  #nomap { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    flex-direction: column; gap: 10px; color: var(--dim); }
+  aside { width: 360px; flex: none; overflow-y: auto; border-left: 1px solid var(--line); background: var(--panel); }
+  section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  section h2 { font-size: 13px; margin: 0 0 8px; color: var(--dim); font-weight: 600; letter-spacing: .5px; }
+  button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--cyan); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: #136b74; border-color: #1b8f9a; }
+  button.danger { background: #6e2522; border-color: #a33a35; }
+  input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 5px; padding: 4px 7px; }
+  .row { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+  .row input.num { width: 78px; }
+  .big { font-size: 18px; font-weight: 600; }
+  .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .note { color: var(--dim); font-size: 12px; }
+  .warnline { color: var(--amber); font-size: 12px; }
+  .badline { color: var(--red); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  td { padding: 2px 0; vertical-align: top; }
+  td:first-child { color: var(--dim); width: 92px; }
+  #log { font: 12px ui-monospace, Menlo, monospace; color: var(--dim); max-height: 180px; overflow-y: auto; }
+  #log div { padding: 1px 0; border-bottom: 1px dashed rgba(36,64,92,.6); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: none; border-radius: 0; padding: 4px 10px; }
+  .seg button.on { background: #136b74; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hiking 导航 · 下发目标</h1>
+  <span id="conn" class="badge">未连接</span>
+  <span id="bridgeBadge" class="badge">桥接：无数据</span>
+  <span id="sendBadge" class="badge">—</span>
+  <span id="wlBadge" class="badge">白名单：未检查</span>
+  <span class="spacer"></span>
+  <input id="wsUrl" class="mono" spellcheck="false" title="rosbridge 地址">
+  <button id="reconnect">连接</button>
+</header>
+<main>
+  <div id="mapwrap">
+    <canvas id="map"></canvas>
+    <div id="hint">单击 = 选目标点（不指定朝向）；按住拖动 = 选点并指定到点朝向。双指滑动 / 右键拖动 = 平移，双指捏合 / 滚轮+Ctrl（Mac 为 ⌘） = 缩放。选好后在右侧点「发送目标」。</div>
+    <div id="maptools">
+      <div class="seg"><button id="modeGoal" class="on">选点</button><button id="modeSeq">顺序</button><button id="modePan">平移</button></div>
+      <button id="zoomIn">＋</button><button id="zoomOut">－</button>
+      <button id="fit">适应</button><button id="follow">跟随机器人</button>
+    </div>
+    <div id="cursor">—</div>
+    <div id="nomap">
+      <div>没有从网页服务器拿到地图（map.yaml）。</div>
+      <div class="note">在 PC2 上用 run_web.sh 启动时会自动提供；也可以从本机选择 yaml + pgm：</div>
+      <input id="mapFiles" type="file" multiple accept=".yaml,.yml,.pgm">
+    </div>
+  </div>
+  <aside>
+    <section>
+      <h2>目标</h2>
+      <div id="pending" class="big">未选择</div>
+      <div id="pendingNote" class="note">在地图上单击或拖动选择目标。</div>
+      <div class="row">
+        x <input id="gx" class="num mono" placeholder="m"> y <input id="gy" class="num mono" placeholder="m">
+        朝向 <input id="gyaw" class="num mono" placeholder="° 可空">
+        <button id="setTyped">设为目标</button>
+      </div>
+      <div class="row">
+        <button id="send" class="primary" disabled>发送目标</button>
+        <button id="clear" disabled>清除选择</button>
+        <span class="spacer"></span>
+        <button id="cancel" class="danger" disabled>取消导航</button>
+      </div>
+      <div id="cmdline" class="note mono"></div>
+    </section>
+    <section>
+      <h2>巡检任务（按顺序）</h2>
+      <div class="note">切到“顺序”模式后在地图上依次点选，点会排成 1、2、3…。开始后逐个下发目标，到点停留后自动走下一个。</div>
+      <table id="seq"></table>
+      <div class="row">
+        <button id="seqUndo">撤销</button><button id="seqClear">清空</button>
+        <span class="spacer"></span>
+        <button id="seqRun" class="primary" disabled>开始巡检</button>
+        <button id="seqStop" class="danger" disabled>停止</button>
+      </div>
+      <div class="row">
+        <label class="note">到点偏差 ≤ <input id="tol" type="number" value="0.25" min="0.1" max="1" step="0.05" style="width:56px"> m</label>
+        <label class="note">停留 <input id="dwell" type="number" value="5" min="0" max="60" style="width:44px"> s</label>
+        <button id="seqSave" disabled>导出 JSON</button>
+      </div>
+      <div id="seqState" class="note">顺序模式未启用。</div>
+      <div class="note">网页本身是第二个目标发送方：跑巡检前先停掉 <span class="mono">g1-patrol.service</span>，否则两边会互相覆盖目标。机器人只有在 AUTO_NAV（遥控 L1）里才会动。</div>
+    </section>
+    <section>
+      <h2>机器人 / 桥接状态</h2>
+      <div id="why" class="big">—</div>
+      <div id="whyRaw" class="note mono"></div>
+      <table id="status"></table>
+      <div class="note" style="margin-top:6px">本页只看得到桥接。机器人是否在 AUTO_NAV（L1）要看遥控器和作者日志：不在 AUTO_NAV 时桥接发什么机器人都不动。</div>
+    </section>
+    <section>
+      <h2>地图</h2>
+      <table id="mapinfo"></table>
+    </section>
+    <section>
+      <h2>记录</h2>
+      <div id="log"></div>
+    </section>
+  </aside>
+</main>
+<script>
+"use strict";
+// ---------------------------------------------------------------- settings
+const STATE_THROTTLE_MS = 200;      // rosbridge sends /hiking_nav/state at most 5 Hz
+const PLAN_THROTTLE_MS = 1000;
+const STATE_STALE_MS = 1500;
+const ROBOT_R = 0.3;                // drawing only
+const STOP_M = 0.6, FAR_M = 1.5, HALF_W = 0.35;   // Clearance defaults (drawing only)
+const TRAIL_MAX = 1500;
+
+const WHY_ZH = {
+  idle: "空闲（无目标）", no_goal: "空闲（无目标）", routing: "规划路线中", waiting_plan: "等待规划",
+  settle: "稳定中（0 速）", turn: "原地转向", straight: "直行", turn_done: "转向完成", turn_timeout: "转向超时，重新判断",
+  drifted_realign: "偏航，停下重新对正", segment_end: "分段对正", blocked_forward: "前方有障碍，0 速等待",
+  blocked_turn: "转向空间不足，0 速等待", arrived: "已到达（0 速保持）", leg_done: "本段完成",
+  no_route: "没有可行路线（0 速）", pose_stale: "定位位姿过期（0 速）", pose_jump: "位姿跳变（0 速 1 s）",
+  not_localized: "未定位 / ICP 匹配失败（0 速）", scan_stale: "雷达扫描过期（0 速）", scan_high_stale: "高位扫描过期（0 速）",
+  path_stale: "规划过期（0 速）", tf_clock_offset: "雷达与 PC2 时钟差过大（0 速）", bridge_exception: "桥接内部异常（0 速）",
+  cmd_vel_stale: "TEB 速度过期（0 速）",
+};
+function whyText(why) {
+  if (!why) return "—";
+  if (why.startsWith("blocked_long:")) return "长时间受阻（" + whyText(why.slice(13)) + "）";
+  return WHY_ZH[why] || why;
+}
+
+// ---------------------------------------------------------------- dom
+const $ = (id) => document.getElementById(id);
+const canvas = $("map"), ctx = canvas.getContext("2d");
+function log(text, cls) {
+  const d = document.createElement("div");
+  d.textContent = new Date().toLocaleTimeString() + "  " + text;
+  if (cls) d.className = cls;
+  $("log").prepend(d);
+  while ($("log").childElementCount > 200) $("log").lastChild.remove();
+}
+function fmt(v, n = 2) { return (typeof v === "number" && isFinite(v)) ? v.toFixed(n) : "—"; }
+function deg(rad) { return rad * 180 / Math.PI; }
+function setBadge(el, text, cls) { el.textContent = text; el.className = "badge" + (cls ? " " + cls : ""); }
+function table(el, rows) {
+  el.innerHTML = "";
+  for (const [k, v, cls] of rows) {
+    const tr = document.createElement("tr");
+    const a = document.createElement("td"); a.textContent = k;
+    const b = document.createElement("td"); b.textContent = v; if (cls) b.className = cls;
+    tr.append(a, b); el.append(tr);
+  }
+}
+
+// ---------------------------------------------------------------- map (map_server yaml + pgm)
+let map = null;   // {w, h, res, ox, oy, cls: Uint8Array (0 free, 1 occupied, 2 unknown), image: canvas}
+
+function parseYaml(text) {
+  const out = {};
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/#.*$/, "").trim();
+    const m = line.match(/^([A-Za-z_]+)\s*:\s*(.*)$/);
+    if (!m) continue;
+    let v = m[2].trim().replace(/^["']|["']$/g, "");
+    if (v.startsWith("[")) v = v.replace(/[\[\]]/g, "").split(",").map(Number);
+    else if (/^-?[\d.]+(e-?\d+)?$/i.test(v)) v = Number(v);
+    out[m[1]] = v;
+  }
+  for (const k of ["image", "resolution", "origin"]) if (out[k] === undefined) throw new Error("map.yaml 缺少 " + k);
+  return out;
+}
+
+function parsePgm(buf) {
+  const bytes = new Uint8Array(buf);
+  let pos = 0;
+  function token() {
+    for (;;) {
+      while (pos < bytes.length && /\s/.test(String.fromCharCode(bytes[pos]))) pos++;
+      if (bytes[pos] === 35) { while (pos < bytes.length && bytes[pos] !== 10) pos++; continue; }   // # comment
+      break;
+    }
+    let s = "";
+    while (pos < bytes.length && !/\s/.test(String.fromCharCode(bytes[pos]))) s += String.fromCharCode(bytes[pos++]);
+    return s;
+  }
+  const magic = token(), w = +token(), h = +token(), maxval = +token();
+  if (!(w > 0 && h > 0 && maxval > 0)) throw new Error("PGM 头不对");
+  const px = new Uint16Array(w * h);
+  if (magic === "P5") {
+    if (maxval > 255) throw new Error("只支持 8 位 PGM");
+    pos++;   // one whitespace after maxval
+    if (bytes.length - pos < w * h) throw new Error("PGM 数据不完整");
+    px.set(bytes.subarray(pos, pos + w * h));
+  } else if (magic === "P2") {
+    for (let i = 0; i < w * h; i++) px[i] = +token();
+  } else throw new Error("不是 PGM（" + magic + "）");
+  return { w, h, maxval, px };
+}
+
+function buildMap(meta, pgm) {
+  const negate = Number(meta.negate || 0) === 1;
+  const occ = meta.occupied_thresh !== undefined ? +meta.occupied_thresh : 0.65;
+  const free = meta.free_thresh !== undefined ? +meta.free_thresh : 0.196;
+  const { w, h, maxval, px } = pgm;
+  const cls = new Uint8Array(w * h);
+  const img = document.createElement("canvas"); img.width = w; img.height = h;
+  const ictx = img.getContext("2d"), data = ictx.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    const p = negate ? px[i] / maxval : (maxval - px[i]) / maxval;   // map_server: occupancy probability
+    const c = p > occ ? 1 : p < free ? 0 : 2;
+    cls[i] = c;
+    const rgb = c === 0 ? [232, 238, 243] : c === 1 ? [16, 30, 44] : [128, 141, 154];
+    data.data.set([rgb[0], rgb[1], rgb[2], 255], i * 4);
+  }
+  ictx.putImageData(data, 0, 0);
+  const origin = meta.origin;
+  map = { w, h, res: +meta.resolution, ox: +origin[0], oy: +origin[1], oyaw: +(origin[2] || 0), cls, image: img,
+          name: String(meta.image) };
+  $("nomap").style.display = "none";
+  const counts = [0, 0, 0]; for (const c of cls) counts[c]++;
+  table($("mapinfo"), [
+    ["图像", map.name], ["尺寸", w + " × " + h + " 像素"], ["分辨率", map.res + " m/像素"],
+    ["范围", (w * map.res).toFixed(1) + " × " + (h * map.res).toFixed(1) + " m"],
+    ["原点", fmt(map.ox) + ", " + fmt(map.oy) + (map.oyaw ? "（yaw " + fmt(deg(map.oyaw), 1) + "° 未处理！）" : ""),
+     map.oyaw ? "badline" : ""],
+    ["可通行", (100 * counts[0] / cls.length).toFixed(1) + "%"],
+  ]);
+  if (map.oyaw) log("地图 origin 的 yaw 不为 0，本页没有处理旋转，显示会偏", "badline");
+  log("地图已加载：" + map.name + "，" + w + "×" + h);
+  fit(); draw();
+}
+
+async function loadMapFromServer() {
+  try {
+    const r = await fetch("map.yaml", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const meta = parseYaml(await r.text());
+    const name = String(meta.image).split("/").pop();
+    const r2 = await fetch(encodeURIComponent(name), { cache: "no-store" });
+    if (!r2.ok) throw new Error(name + " HTTP " + r2.status);
+    buildMap(meta, parsePgm(await r2.arrayBuffer()));
+  } catch (e) {
+    $("nomap").style.display = "flex";
+    log("网页服务器没有地图：" + e.message);
+  }
+}
+
+$("mapFiles").addEventListener("change", async (ev) => {
+  const files = [...ev.target.files];
+  const y = files.find(f => /\.ya?ml$/i.test(f.name)), p = files.find(f => /\.pgm$/i.test(f.name));
+  if (!y || !p) { log("要同时选 .yaml 和 .pgm", "warnline"); return; }
+  try { buildMap(parseYaml(await y.text()), parsePgm(await p.arrayBuffer())); }
+  catch (e) { log("地图文件读不了：" + e.message, "badline"); }
+});
+
+// Distance (m) from (x, y) to the nearest occupied cell, searched up to maxR; Infinity if none.
+function obstacleDistance(x, y, maxR) {
+  if (!map) return Infinity;
+  const n = Math.ceil(maxR / map.res), c0 = Math.floor((x - map.ox) / map.res), rb0 = Math.floor((y - map.oy) / map.res);
+  let best = Infinity;
+  for (let dr = -n; dr <= n; dr++) for (let dc = -n; dc <= n; dc++) {
+    const c = c0 + dc, rb = rb0 + dr;
+    if (c < 0 || c >= map.w || rb < 0 || rb >= map.h) continue;
+    if (map.cls[(map.h - 1 - rb) * map.w + c] !== 1) continue;
+    const d = Math.max(0, Math.hypot(dc, dr) - 0.5) * map.res;
+    if (d < best) best = d;
+  }
+  return best <= maxR ? best : Infinity;
+}
+
+function cellAt(x, y) {
+  if (!map) return null;
+  const col = Math.floor((x - map.ox) / map.res), rowFromBottom = Math.floor((y - map.oy) / map.res);
+  if (col < 0 || col >= map.w || rowFromBottom < 0 || rowFromBottom >= map.h) return null;
+  return map.cls[(map.h - 1 - rowFromBottom) * map.w + col];
+}
+
+// ---------------------------------------------------------------- view
+const view = { s: 1, tx: 0, ty: 0, follow: false, fitted: false };
+function cssSize() { return [canvas.clientWidth, canvas.clientHeight]; }
+function w2s(x, y) {
+  return [view.tx + (x - map.ox) / map.res * view.s, view.ty + (map.h - (y - map.oy) / map.res) * view.s];
+}
+function s2w(sx, sy) {
+  return [map.ox + (sx - view.tx) / view.s * map.res, map.oy + (map.h - (sy - view.ty) / view.s) * map.res];
+}
+function fit() {
+  if (!map) return;
+  const [cw, ch] = cssSize();
+  if (!(cw > 0 && ch > 0)) return;          // not laid out yet: draw() fits later
+  view.fitted = true;
+  view.s = Math.min(cw / map.w, ch / map.h) * 0.95;
+  view.tx = (cw - map.w * view.s) / 2; view.ty = (ch - map.h * view.s) / 2;
+}
+function zoomAt(sx, sy, f) {
+  const ns = Math.max(0.05, Math.min(80, view.s * f));
+  view.tx = sx - (sx - view.tx) * ns / view.s; view.ty = sy - (sy - view.ty) * ns / view.s; view.s = ns;
+}
+function resize() {
+  const dpr = window.devicePixelRatio || 1, [cw, ch] = cssSize();
+  canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+window.addEventListener("resize", resize);
+
+// ---------------------------------------------------------------- state from the bridge
+let st = null, stAt = 0, plan = [], trail = [], pending = null, lastSentAt = 0, lastSent = null;
+
+function draw() {
+  const [cw, ch] = cssSize();
+  ctx.clearRect(0, 0, cw, ch);
+  if (!map) return;
+  if (!view.fitted) fit();
+  if (!view.fitted) return;
+  ctx.imageSmoothingEnabled = view.s < 1;
+  ctx.drawImage(map.image, view.tx, view.ty, map.w * view.s, map.h * view.s);
+  const px = view.s / map.res;   // screen px per metre
+
+  // trail
+  if (trail.length > 1) {
+    ctx.strokeStyle = "rgba(46,197,211,.35)"; ctx.lineWidth = 2; ctx.beginPath();
+    trail.forEach(([x, y], i) => { const [a, b] = w2s(x, y); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); });
+    ctx.stroke();
+  }
+  // live plan
+  if (plan.length > 1 && st && st.goal) {
+    ctx.strokeStyle = "#2ec5d3"; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]); ctx.beginPath();
+    plan.forEach(([x, y], i) => { const [a, b] = w2s(x, y); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); });
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  // bridge goal
+  if (st && st.goal) drawGoal(st.goal[0], st.goal[1], st.goal[2], "#3fb950", px);
+  // pending goal
+  if (pending) drawGoal(pending.x, pending.y, pending.yaw, "#f0a73a", px);
+  // patrol sequence
+  drawSeq(px);
+  // simulated person (mock_rosbridge.py only)
+  if (st && st.sim_person && Date.now() - stAt < STATE_STALE_MS) {
+    const [x, y, r] = st.sim_person, [a, b] = w2s(x, y);
+    ctx.beginPath(); ctx.arc(a, b, Math.max(5, r * px), 0, 2 * Math.PI);
+    ctx.fillStyle = "rgba(229,83,75,.75)"; ctx.fill();
+    ctx.fillStyle = "#e5534b"; ctx.font = "12px sans-serif"; ctx.fillText("人（仿真）", a + r * px + 4, b - 4);
+  }
+  // robot
+  const fresh = st && Date.now() - stAt < STATE_STALE_MS;
+  if (st && st.pose) {
+    const [x, y, yaw] = st.pose, [a, b] = w2s(x, y), r = Math.max(6, ROBOT_R * px);
+    ctx.save(); ctx.translate(a, b); ctx.rotate(-yaw);
+    // forward zones of the bridge (Clearance defaults)
+    ctx.fillStyle = "rgba(229,83,75,.16)"; ctx.fillRect(0, -HALF_W * px, STOP_M * px, 2 * HALF_W * px);
+    ctx.strokeStyle = "rgba(240,167,58,.55)"; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+    ctx.strokeRect(STOP_M * px, -HALF_W * px, (FAR_M - STOP_M) * px, 2 * HALF_W * px); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, 2 * Math.PI);
+    ctx.fillStyle = fresh ? (st.health ? "#2ec5d3" : "#f0a73a") : "rgba(142,163,182,.4)"; ctx.fill();
+    ctx.strokeStyle = "#0b1622"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(r * 1.9, 0); ctx.strokeStyle = "#0b1622"; ctx.lineWidth = 3; ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawGoal(x, y, yaw, color, px) {
+  const [a, b] = w2s(x, y), r = Math.max(7, 0.25 * px);   // 0.25 m = arrival radius
+  ctx.beginPath(); ctx.arc(a, b, r, 0, 2 * Math.PI);
+  ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.beginPath(); ctx.arc(a, b, 3, 0, 2 * Math.PI); ctx.fillStyle = color; ctx.fill();
+  if (yaw !== null && yaw !== undefined) {
+    const L = Math.max(22, 0.8 * px), ex = a + L * Math.cos(-yaw), ey = b + L * Math.sin(-yaw);
+    ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(ex, ey); ctx.lineWidth = 3; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ex, ey);
+    ctx.lineTo(ex - 9 * Math.cos(-yaw - 0.5), ey - 9 * Math.sin(-yaw - 0.5));
+    ctx.lineTo(ex - 9 * Math.cos(-yaw + 0.5), ey - 9 * Math.sin(-yaw + 0.5));
+    ctx.closePath(); ctx.fillStyle = color; ctx.fill();
+  }
+}
+
+function onState(text) {
+  let s;
+  try { s = JSON.parse(text); } catch (e) { return; }
+  st = s; stAt = Date.now();
+  if (s.pose) {
+    const last = trail[trail.length - 1];
+    if (!last || Math.hypot(s.pose[0] - last[0], s.pose[1] - last[1]) > 0.05) {
+      trail.push([s.pose[0], s.pose[1]]); if (trail.length > TRAIL_MAX) trail.shift();
+    }
+    if (view.follow && map) {
+      const [cw, ch] = cssSize(), [a, b] = w2s(s.pose[0], s.pose[1]);
+      view.tx += cw / 2 - a; view.ty += ch / 2 - b;
+    }
+  }
+  if (lastSent && Date.now() - lastSentAt < 5000) {
+    const g = s.goal;
+    if (lastSent.kind === "goal" && g && Math.abs(g[0] - lastSent.x) < 1e-3 && Math.abs(g[1] - lastSent.y) < 1e-3) {
+      log("桥接已接收目标（goal_id " + (s.nav ? s.nav.goal_id : "?") + "）"); lastSent = null;
+    } else if (lastSent.kind === "cancel" && !g) { log("桥接已取消目标"); lastSent = null; }
+  }
+  renderStatus(); draw();
+  seqTick();
+}
+
+function renderStatus() {
+  const fresh = st && Date.now() - stAt < STATE_STALE_MS;
+  if (!st) { setBadge($("bridgeBadge"), "桥接：无数据", "bad"); }
+  else if (!fresh) { setBadge($("bridgeBadge"), "桥接：" + ((Date.now() - stAt) / 1000).toFixed(0) + " s 无数据", "bad"); }
+  else setBadge($("bridgeBadge"), st.health ? "桥接：健康" : "桥接：不健康（0 速）", st.health ? "ok" : "warn");
+  if (st && st.sim) setBadge($("sendBadge"), "仿真（mock_rosbridge.py，不是机器人）", "warn");
+  else if (st) setBadge($("sendBadge"), st.sent ? "已发 UDP 给作者" : "影子模式（不发 UDP，机器人不会动）", st.sent ? "ok" : "warn");
+  $("cancel").disabled = !(ws && ws.readyState === 1);
+  if (!st) return;
+  $("why").textContent = whyText(st.why);
+  $("why").style.color = !fresh ? "var(--dim)" : st.health ? "var(--text)" : "var(--amber)";
+  $("whyRaw").textContent = "why = " + st.why + (st.state ? "   follower = " + st.state : "");
+  const nav = st.nav || {}, leg = nav.leg_info;
+  table($("status"), [
+    ["位姿", st.pose ? fmt(st.pose[0]) + ", " + fmt(st.pose[1]) + " m  " + fmt(deg(st.pose[2]), 1) + "°" : "无"],
+    ["位姿延迟", fmt(st.pose_age, 3) + " s", st.pose_age > 0.3 ? "warnline" : ""],
+    ["指令", "vx " + fmt(st.vx) + "  wz " + fmt(st.wz)],
+    ["当前目标", st.goal ? fmt(st.goal[0]) + ", " + fmt(st.goal[1]) + (st.goal[2] !== null ? "  " + fmt(deg(st.goal[2]), 0) + "°" : "") : "无"],
+    ["路段", leg ? (nav.leg + 1) + " / " + nav.legs + "  " + leg.kind : "—"],
+    ["前方", st.fwd_clear === false ? "挡住（" + (st.fwd_block || "?") + "）" : "通畅", st.fwd_clear === false ? "warnline" : ""],
+    ["最近点", fmt(st.nearest_m) + " m"],
+    ["受阻", nav.blocked_s !== null && nav.blocked_s !== undefined ? fmt(nav.blocked_s, 1) + " s" : "—"],
+    ["绕行", nav.detour ? "绕行中（偏离 " + fmt(nav.dev_m) + " m）" : "否" + (nav.detours ? "（已绕 " + nav.detours + " 次）" : "")],
+    ["定位", st.loc_ok ? "正常" : "不正常", st.loc_ok ? "" : "warnline"],
+    ["规划", st.plan_error || "正常", st.plan_error ? "warnline" : ""],
+    ["时钟差", fmt(st.clock_offset_s, 3) + " s", Math.abs(st.clock_offset_s) > 0.5 ? "warnline" : ""],
+    ["转向/直行", (st.turns || 0) + " / " + (st.straights || 0) + " 次"],
+  ]);
+}
+setInterval(renderStatus, 500);
+
+function onPlan(msg) {
+  plan = (msg.poses || []).map(p => [p.pose.position.x, p.pose.position.y]);
+  draw();
+}
+
+// ---------------------------------------------------------------- rosbridge (v2 JSON protocol, no roslib)
+let ws = null, wsTimer = null, probe = null;
+const params = new URLSearchParams(location.search);
+$("wsUrl").value = params.get("ws") || ("ws://" + (location.hostname || "192.168.123.164") + ":9090");
+
+function rb(obj) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; } return false; }
+
+function connect() {
+  clearTimeout(wsTimer);
+  if (ws) { ws.onclose = null; ws.close(); }
+  const url = $("wsUrl").value.trim();
+  setBadge($("conn"), "连接中…", "warn");
+  try { ws = new WebSocket(url); } catch (e) { setBadge($("conn"), "地址不对", "bad"); return; }
+  ws.onopen = () => {
+    setBadge($("conn"), "已连接 rosbridge", "ok");
+    log("已连接 " + url);
+    rb({ op: "set_level", level: "warning" });
+    // latch false: a latched goal would be handed to a RESTARTED bridge, which would then drive off.
+    rb({ op: "advertise", topic: "/hiking_nav/goal", type: "geometry_msgs/PoseStamped", latch: false, queue_size: 1 });
+    rb({ op: "advertise", topic: "/hiking_nav/cancel", type: "std_msgs/Empty", latch: false, queue_size: 1 });
+    rb({ op: "subscribe", topic: "/hiking_nav/state", type: "std_msgs/String", throttle_rate: STATE_THROTTLE_MS, queue_length: 1 });
+    rb({ op: "subscribe", topic: "/hiking_nav/plan", type: "nav_msgs/Path", throttle_rate: PLAN_THROTTLE_MS, queue_length: 1 });
+    // Whitelist probe: /tf must be refused by hiking_web.launch.
+    probe = { refused: false, leaked: false };
+    setBadge($("wlBadge"), "白名单：检查中", "warn");
+    rb({ op: "subscribe", id: "probe_tf", topic: "/tf", type: "tf2_msgs/TFMessage", throttle_rate: 1000, queue_length: 1 });
+    setTimeout(() => {
+      rb({ op: "unsubscribe", id: "probe_tf", topic: "/tf" });
+      if (probe.leaked) setBadge($("wlBadge"), "白名单没生效！", "bad");
+      else if (probe.refused) setBadge($("wlBadge"), "白名单生效", "ok");
+      else setBadge($("wlBadge"), "白名单：未确认", "warn");
+    }, 3000);
+    renderStatus();
+  };
+  ws.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.op === "publish") {
+      if (m.topic === "/hiking_nav/state") onState(m.msg.data);
+      else if (m.topic === "/hiking_nav/plan") onPlan(m.msg);
+      else if (m.topic === "/tf") { if (probe) probe.leaked = true; }
+    } else if (m.op === "status") {
+      const text = String(m.msg || "");
+      if (probe && /\/tf\b/.test(text) && /match|permitted|not allowed|cancel/i.test(text)) probe.refused = true;
+      else log("rosbridge " + m.level + "：" + text, m.level === "error" ? "badline" : "warnline");
+    }
+  };
+  ws.onclose = () => {
+    setBadge($("conn"), "断开，2 s 后重连", "bad");
+    renderStatus();
+    wsTimer = setTimeout(connect, 2000);
+  };
+}
+$("reconnect").onclick = connect;
+
+// ---------------------------------------------------------------- goal selection
+function setPending(x, y, yaw) {
+  if (!map) return;
+  const c = cellAt(x, y);
+  pending = { x, y, yaw, cell: c };
+  const yawTxt = yaw === null ? "不指定朝向" : "朝向 " + fmt(deg(yaw), 0) + "°";
+  $("pending").textContent = fmt(x) + ", " + fmt(y) + " m";
+  let note = yawTxt, ok = true, warn = false;
+  const d = (c === null || c === 1) ? 0 : obstacleDistance(x, y, 1.0);
+  if (c === null) { note += " · 在地图外，不能发送"; ok = false; }
+  else if (c === 1) { note += " · 落在障碍/禁行区，不能发送"; ok = false; }
+  else if (d < 0.3) { note += " · 离障碍只有 " + d.toFixed(2) + " m，规划器不会去（机器人半径约 0.25 m），不能发送"; ok = false; }
+  else {
+    if (d < 0.7) {
+      warn = true;
+      note += " · 离障碍 " + d.toFixed(2) + " m：如果最后一段正对着障碍走，会在约 0.6 m 处停住到不了（受阻）。巡检点建议离机柜 ≥ 0.8 m，用到点朝向去对准";
+    }
+    if (c === 2) {
+      warn = true;
+      note += " · 在未知区：WK 规划时把未知当可通行，但建图时这里没扫到，确认真的能走";
+    }
+  }
+  $("pendingNote").textContent = note;
+  $("pendingNote").className = !ok ? "badline" : warn ? "warnline" : "note";
+  $("send").disabled = !ok; $("clear").disabled = false;
+  $("cmdline").textContent = "命令行等价：send_goal.py " + x.toFixed(2) + " " + y.toFixed(2) +
+                             (yaw === null ? "" : " " + deg(yaw).toFixed(0));
+  draw();
+}
+function clearPending() {
+  pending = null;
+  $("pending").textContent = "未选择"; $("pendingNote").textContent = "在地图上单击或拖动选择目标。";
+  $("pendingNote").className = "note"; $("send").disabled = true; $("clear").disabled = true; $("cmdline").textContent = "";
+  draw();
+}
+$("clear").onclick = clearPending;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") clearPending(); });
+
+$("setTyped").onclick = () => {
+  const x = parseFloat($("gx").value), y = parseFloat($("gy").value), a = $("gyaw").value.trim();
+  if (!isFinite(x) || !isFinite(y)) { log("x、y 要填数字", "warnline"); return; }
+  const yaw = a === "" ? null : parseFloat(a) * Math.PI / 180;
+  if (yaw !== null && !isFinite(yaw)) { log("朝向要填数字（度）或留空", "warnline"); return; }
+  setPending(x, y, yaw);
+};
+
+$("send").onclick = () => {
+  if (!pending || $("send").disabled) return;
+  const { x, y, yaw } = pending;
+  const q = yaw === null ? { x: 0, y: 0, z: 0, w: 0 }    // all-zero quaternion = "no final heading" (bridge)
+                         : { x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) };
+  const ok = rb({ op: "publish", topic: "/hiking_nav/goal",
+                  msg: { header: { frame_id: "map" }, pose: { position: { x, y, z: 0 }, orientation: q } } });
+  if (!ok) { log("没连上 rosbridge，目标没有发出", "badline"); return; }
+  log("已发送目标 " + fmt(x) + ", " + fmt(y) + (yaw === null ? "" : "  " + fmt(deg(yaw), 0) + "°"));
+  lastSent = { kind: "goal", x, y }; lastSentAt = Date.now();
+  setTimeout(() => { if (lastSent && lastSent.kind === "goal" && Date.now() - lastSentAt >= 2900)
+    log("3 s 内桥接没有确认收到目标：桥接在运行吗？目标是否在楼梯登记区内？", "warnline"); }, 3000);
+  clearPending();
+};
+
+$("cancel").onclick = () => {
+  if (!rb({ op: "publish", topic: "/hiking_nav/cancel", msg: {} })) { log("没连上 rosbridge，取消没有发出", "badline"); return; }
+  log("已发送取消"); lastSent = { kind: "cancel" }; lastSentAt = Date.now();
+};
+
+// ---------------------------------------------------------------- pointer: select / pan / zoom
+let mode = "goal", drag = null;
+function setMode(m) {
+  mode = m;
+  $("modeGoal").classList.toggle("on", m === "goal");
+  $("modePan").classList.toggle("on", m === "pan");
+  $("modeSeq").classList.toggle("on", m === "seq");
+  if (m === "seq") seqNote("顺序模式：在地图上依次点巡检点，然后按“开始巡检”");
+}
+$("modeGoal").onclick = () => setMode("goal"); $("modePan").onclick = () => setMode("pan");
+$("zoomIn").onclick = () => { const [cw, ch] = cssSize(); zoomAt(cw / 2, ch / 2, 1.4); draw(); };
+$("zoomOut").onclick = () => { const [cw, ch] = cssSize(); zoomAt(cw / 2, ch / 2, 1 / 1.4); draw(); };
+$("fit").onclick = () => { view.follow = false; $("follow").classList.remove("primary"); fit(); draw(); };
+$("follow").onclick = () => { view.follow = !view.follow; $("follow").classList.toggle("primary", view.follow); };
+
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+canvas.addEventListener("pointerdown", (e) => {
+  if (!map) return;
+  canvas.setPointerCapture(e.pointerId);
+  const r = canvas.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
+  const pan = mode === "pan" || e.button !== 0 || e.altKey;
+  drag = { pan, sx, sy, lx: sx, ly: sy, moved: false };
+  if (pan) { view.follow = false; $("follow").classList.remove("primary"); }
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (!map) return;
+  const r = canvas.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
+  const [wx, wy] = s2w(sx, sy), c = cellAt(wx, wy);
+  $("cursor").textContent = "x " + wx.toFixed(2) + "  y " + wy.toFixed(2) + " m  " +
+                            (c === null ? "地图外" : ["可通行", "障碍", "未知"][c]);
+  if (!drag) return;
+  if (Math.hypot(sx - drag.sx, sy - drag.sy) > 8) drag.moved = true;
+  if (drag.pan) { view.tx += sx - drag.lx; view.ty += sy - drag.ly; drag.lx = sx; drag.ly = sy; draw(); }
+  else if (drag.moved) {
+    const [x0, y0] = s2w(drag.sx, drag.sy);
+    setPending(x0, y0, Math.atan2(wy - y0, wx - x0));
+  }
+});
+canvas.addEventListener("pointerup", (e) => {
+  if (!drag || !map) { drag = null; return; }
+  if (!drag.pan && !drag.moved) {
+    const [x, y] = s2w(drag.sx, drag.sy);
+    if (mode === "seq") addSeqPoint(x, y); else setPending(x, y, null);
+  }
+  drag = null;
+});
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (!map) return;
+  const r = canvas.getBoundingClientRect();
+  if (e.ctrlKey || e.metaKey) zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.01));
+  else { view.tx -= e.deltaX; view.ty -= e.deltaY; view.follow = false; $("follow").classList.remove("primary"); }
+  draw();
+}, { passive: false });
+
+// ---------------------------------------------------------------- patrol sequence
+let seqPts = [];          // [{x, y, name}]
+let seqRun = null;        // {i, phase: "goal"|"dwell", goAt, dwellUntil, done:{}}
+const SEQ_LEG_TIMEOUT_MS = 240000;
+
+function seqNote(text) {
+  const el = $("seqState");
+  if (el) { el.textContent = text || ""; el.className = "note"; }
+}
+
+function renderSeq() {
+  const rows = seqPts.map((p, i) => {
+    const seen = seqRun && seqRun.done[i] !== undefined;
+    const mark = seqRun && seqRun.i === i ? "▶ " : seen ? "✓ " : "";
+    const err = seen ? "偏差 " + fmt(seqRun.done[i]) + " m" : "";
+    return [mark + (i + 1) + ". " + p.name, fmt(p.x) + ", " + fmt(p.y), err];
+  });
+  table($("seq"), rows.length ? rows : [["—", "切到“顺序”模式点地图", ""]]);
+  const running = !!seqRun;
+  $("seqRun").disabled = running || seqPts.length === 0;
+  $("seqStop").disabled = !running;
+  $("seqUndo").disabled = running || seqPts.length === 0;
+  $("seqClear").disabled = running || seqPts.length === 0;
+  $("seqSave").disabled = seqPts.length === 0;
+  $("tol").disabled = running;
+  $("dwell").disabled = running;
+}
+
+function addSeqPoint(x, y) {
+  const c = cellAt(x, y);
+  if (c === null || c === 1) {
+    log("这个位置" + (c === 1 ? "是障碍/禁行区" : "在地图外") + "，没有加进巡检点", "warnline");
+    return;
+  }
+  seqPts.push({ x, y, name: "P" + (seqPts.length + 1) });
+  if (c === 2) log("第 " + seqPts.length + " 点在未知区：WK 把未知当可通行，确认现场真能走", "warnline");
+  renderSeq(); draw();
+}
+
+function seqSendGoal(i) {
+  const p = seqPts[i];
+  const ok = rb({ op: "publish", topic: "/hiking_nav/goal",
+                  msg: { header: { frame_id: "map" },
+                         pose: { position: { x: p.x, y: p.y, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 0 } } } });
+  if (!ok) { seqStop("rosbridge 断线，巡检已停止"); return; }
+  seqRun.i = i; seqRun.phase = "goal"; seqRun.goAt = Date.now();
+  log("巡检：下发第 " + (i + 1) + " 点 " + fmt(p.x) + ", " + fmt(p.y));
+  renderSeq(); draw();
+}
+
+function seqStart() {
+  if (!seqPts.length) return;
+  if (!(ws && ws.readyState === 1)) { log("没连上 rosbridge，巡检没有开始", "badline"); return; }
+  seqRun = { i: -1, phase: "goal", goAt: 0, dwellUntil: 0, done: {} };
+  log("开始巡检，共 " + seqPts.length + " 点");
+  seqSendGoal(0);
+}
+
+function seqStop(msg) {
+  if (seqRun) rb({ op: "publish", topic: "/hiking_nav/cancel", msg: {} });
+  if (msg) log(msg, seqRun ? "warnline" : "note");
+  seqRun = null;
+  seqNote(msg || "已停止");
+  renderSeq(); draw();
+}
+
+function seqTick() {
+  if (!seqRun) return;
+  if (!st || Date.now() - stAt >= STATE_STALE_MS) return;   // 桥接没数据时不动，等它回来
+  const i = seqRun.i;
+  if (i < 0 || !seqPts[i]) return;
+  const p = seqPts[i];
+  const d = st.pose ? Math.hypot(st.pose[0] - p.x, st.pose[1] - p.y) : Infinity;
+  const tol = Math.max(0.1, parseFloat($("tol").value) || 0.25);
+  const why = String(st.why || "");
+
+  if (seqRun.phase === "goal") {
+    if (why === "arrived" || d <= tol) {
+      seqRun.done[i] = d;
+      seqRun.phase = "dwell";
+      const dwell = Math.max(0, parseFloat($("dwell").value) || 0);
+      seqRun.dwellUntil = Date.now() + dwell * 1000;
+      log("巡检：到达第 " + (i + 1) + " 点，偏差 " + d.toFixed(2) + " m");
+      seqNote("第 " + (i + 1) + " 点已到，偏差 " + d.toFixed(2) + " m" +
+              (d > tol ? "（超过设定，检查地图与现场）" : "") + (dwell ? "，停留 " + dwell + " s" : ""));
+      renderSeq(); draw();
+      return;
+    }
+    if (why.indexOf("blocked") === 0) {
+      seqNote("第 " + (i + 1) + " 点被挡住：" + whyText(why) + "。清开障碍它会自己继续，别按 L1");
+    } else {
+      seqNote("第 " + (i + 1) + " 点：" + whyText(why) +
+              (isFinite(d) ? "，距目标 " + d.toFixed(2) + " m" : ""));
+    }
+    if (Date.now() - seqRun.goAt > SEQ_LEG_TIMEOUT_MS) seqStop("第 " + (i + 1) + " 点 4 分钟没有到达，巡检已停止");
+    return;
+  }
+
+  if (seqRun.phase === "dwell") {
+    const left = Math.ceil((seqRun.dwellUntil - Date.now()) / 1000);
+    if (left > 0) { seqNote("第 " + (i + 1) + " 点停留中，还剩 " + left + " s"); return; }
+    if (i + 1 < seqPts.length) { seqSendGoal(i + 1); return; }
+    const done = Object.keys(seqRun.done).length;
+    log("巡检完成：" + done + " / " + seqPts.length + " 点");
+    seqNote("巡检完成，共 " + seqPts.length + " 点。机器人停在最后一个点。");
+    seqRun = null; renderSeq(); draw();
+  }
+}
+
+function drawSeq(px) {
+  if (!seqPts.length) return;
+  if (seqPts.length > 1) {
+    ctx.strokeStyle = "rgba(240,167,58,.75)"; ctx.lineWidth = 2; ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    seqPts.forEach((p, i) => { const [a, b] = w2s(p.x, p.y); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); });
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  seqPts.forEach((p, i) => {
+    const [a, b] = w2s(p.x, p.y);
+    const active = seqRun && seqRun.i === i;
+    const seen = seqRun && seqRun.done[i] !== undefined;
+    ctx.beginPath(); ctx.arc(a, b, active ? 11 : 9, 0, 2 * Math.PI);
+    ctx.fillStyle = active ? "rgba(240,167,58,.9)" : seen ? "rgba(63,185,80,.85)" : "rgba(11,22,34,.85)";
+    ctx.fill();
+    ctx.strokeStyle = active ? "#fff" : seen ? "#3fb950" : "#f0a73a"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = active || seen ? "#0b1622" : "#f0a73a";
+    ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(String(i + 1), a, b);
+    ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";
+  });
+}
+
+$("modeSeq").onclick = () => setMode("seq");
+$("seqUndo").onclick = () => { if (!seqRun && seqPts.length) { seqPts.pop(); renderSeq(); draw(); } };
+$("seqClear").onclick = () => { if (!seqRun) { seqPts = []; seqNote("已清空"); renderSeq(); draw(); } };
+$("seqRun").onclick = seqStart;
+$("seqStop").onclick = () => seqStop("已停止巡检");
+$("seqSave").onclick = () => {
+  const blob = new Blob([JSON.stringify(seqPts.map((p, i) => ({ name: p.name, x: p.x, y: p.y })), null, 2)],
+                        { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "patrol_points.json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+renderSeq();
+
+// ---------------------------------------------------------------- start
+resize();
+loadMapFromServer();
+connect();
+</script>
+</body>
+</html>

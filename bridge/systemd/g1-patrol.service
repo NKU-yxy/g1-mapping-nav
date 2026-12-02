@@ -1,0 +1,18 @@
+[Unit]
+Description=Patrol goals from the frozen bundle (starts a route only on an operator L1 into AUTO_NAV)
+Wants=g1-nav-bridge.service g1-voice.service
+After=g1-nav-bridge.service g1-voice.service
+PartOf=g1-wk-nav.service
+
+[Service]
+Type=simple
+ExecStartPre=/bin/sleep 5
+ExecStart=/bin/bash @G1_ROOT@/bridge/run_patrol.sh
+KillSignal=SIGINT
+TimeoutStopSec=10
+# A restarted patrol node never drives off by itself: it needs a fresh L1 into AUTO_NAV.
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

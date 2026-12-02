@@ -1,0 +1,13 @@
+<launch>
+  <!-- Use map coordinates for both the projected grid and /save_map's PCD. -->
+  <arg name="bridge_dir" />
+  <arg name="start_lidar" default="true" />
+  <arg name="lidar_config" default="$(arg bridge_dir)/config/MID360s_config_pc2.json" />
+  <include if="$(arg start_lidar)" file="$(arg bridge_dir)/launch/pc2_mid360.launch">
+    <arg name="lidar_config" value="$(arg lidar_config)" />
+  </include>
+  <rosparam command="load" file="$(find fastlio)/config/mapping.yaml" />
+  <node pkg="fastlio" type="map_builder_node" name="map_builder_node" required="true" output="screen" />
+  <include file="$(find fastlio)/launch/octomap_server.launch" />
+  <param name="octomap_server/frame_id" value="map" />
+</launch>

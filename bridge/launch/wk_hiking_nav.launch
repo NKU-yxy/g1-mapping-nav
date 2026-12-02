@@ -1,0 +1,75 @@
+<launch>
+  <!-- WK localization + global planning for Hiking (ROS1 Noetic on PC2).
+       Differences from WK navigation.launch: no RViz, no velocity smoother,
+       lidar config with host IP 192.168.123.164, paths passed as args,
+       tf2 static transforms, costmap overrides, a static-map planner and a
+       high-band /scan_high for the stairs.
+       Never start WK's g1_control_*.py / multi_nav.py: they call LocoClient.
+       The bridge is started separately with run_bridge.sh.
+       Path mode: send goals to /hiking_nav/goal, NOT to move_base. -->
+  <arg name="pcd_path" />                       <!-- FAST-LIO map.pcd for relocalization -->
+  <arg name="map_yaml" />                       <!-- 2D grid map (pgm + yaml) for make_plan -->
+  <arg name="bridge_dir" />                     <!-- this directory (run_wk.sh passes it) -->
+  <arg name="start_lidar" default="true" />     <!-- false if a driver already publishes /livox/lidar -->
+  <arg name="lidar_config" default="$(arg bridge_dir)/config/MID360s_config_pc2.json" />
+  <arg name="exact_map_body_seed" default="false" /> <!-- only for a measured map->body pose -->
+  <!-- High scan band, metres relative to the lidar (z up in base_link). Lidar is
+       ~1.2 m above the feet (estimate): -0.35..0.15 = ~0.85..1.35 m, i.e. people
+       but not low stair risers within 1 m. -->
+  <arg name="high_min" default="-0.35" />
+  <arg name="high_max" default="0.15" />
+
+  <!-- Inverted MID-360: base_link = body rotated by pi about x (same as WK).
+       tf2 static (/tf_static, no time stamp) instead of WK's tf1 publisher at
+       1 kHz stamped with the PC2 clock: the rest of this chain carries lidar
+       time, and a mixed-clock chain cannot be looked up if the clocks differ. -->
+  <node pkg="tf2_ros" type="static_transform_publisher" name="base_to_body"
+        args="0 0 0 3.1416 3.1416 0 body base_link" />
+
+  <include if="$(arg start_lidar)" file="$(arg bridge_dir)/launch/pc2_mid360.launch">
+    <arg name="lidar_config" value="$(arg lidar_config)" />
+  </include>
+
+  <rosparam command="load" file="$(find fastlio)/config/localize.yaml" />
+  <param name="localizer/exact_map_body_seed" value="$(arg exact_map_body_seed)" />
+  <node pkg="fastlio" type="localizer_node" name="localizer_node" output="screen"/>
+  <node pkg="fastlio" type="slam_reloc.py" name="slam_reloc" output="screen">
+    <param name="pcd_path" value="$(arg pcd_path)" />
+  </node>
+
+  <node name="map_server" pkg="map_server" type="map_server" args="$(arg map_yaml) /map:=map_2d">
+    <param name="frame_id" value="map"/>
+  </node>
+
+  <node pkg="tf2_ros" type="static_transform_publisher" name="slam_odom_to_odom"
+        args="0 0 0 0 0 0 slam_odom odom" />
+
+  <include file="$(find xju_pnc)/launch/move_base.launch" />
+  <!-- Loaded after WK's costmap_params.yaml: later definitions win. -->
+  <rosparam ns="move_base" command="load" file="$(arg bridge_dir)/config/move_base_overrides.yaml" />
+
+  <!-- Static-map-only planner: nominal paths (the 1 m detour limit is measured
+       against them) and stairs routing. Service /static_planner/make_plan. -->
+  <node pkg="global_planner" type="planner" name="static_planner" output="screen">
+    <rosparam command="load" file="$(arg bridge_dir)/config/static_planner.yaml" />
+  </node>
+
+  <include file="$(find pointcloud_to_laserscan)/launch/point_to_scan.launch" />
+  <node pkg="pointcloud_to_laserscan" type="pointcloud_to_laserscan_node" name="pointcloud_to_laserscan_high">
+    <remap from="cloud_in" to="/base_link_cloud" />
+    <remap from="scan" to="/scan_high" />
+    <param name="transform_tolerance" value="0.01" />
+    <param name="min_height" value="$(arg high_min)" />
+    <param name="max_height" value="$(arg high_max)" />
+    <param name="angle_min" value="-3.1415926" />
+    <param name="angle_max" value="3.1415926" />
+    <param name="angle_increment" value="0.007" />
+    <param name="scan_time" value="0.1" />
+    <param name="range_min" value="0.2" />
+    <param name="range_max" value="100" />
+    <param name="use_inf" value="true" />
+    <param name="inf_epsilon" value="1.0" />
+    <param name="concurrency_level" value="1" />
+  </node>
+  <include file="$(find tool)/launch/body2any_pointcloud.launch" />
+</launch>

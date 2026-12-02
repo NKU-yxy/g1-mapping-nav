@@ -1,0 +1,19 @@
+# Patrol route for one frozen map bundle (copy to <bundle>/route.yaml, then
+#   python3 tools/route_lint.py <bundle>            # fix every ERROR
+#   python3 tools/route_lint.py <bundle> --freeze   # MANIFEST.sha256, files read-only
+# Map frame, base_link. Every route walks back to `start` at the end.
+version: 1
+# The floor start mark = where map_body_seed.json was captured (route_lint prints the
+# exact line from the seed: base_link and body share x, y and heading).
+start: {x: 1.0, y: 1.0, yaw_deg: 0}
+waypoints:
+  # >= 0.5 m from obstacles all round, >= 0.7 m free beyond the point along the approach
+  # (the bridge's 0.6 m stop zone), >= 0.5 m from unknown space. yaw_deg = face the equipment.
+  - {name: rack_A, x: 3.0, y: 1.0, yaw_deg: 90, dwell_s: 5}
+  - {name: rack_B, x: 3.0, y: 3.0, yaw_deg: 90, dwell_s: 5}
+on_blocked:
+  alarm_s: 30         # blocked this long: voice "前方有障碍，等待通行", repeated every alarm_every_s
+  alarm_every_s: 30
+  pause_s: 120        # then "通道被堵住，需要人工处理" every pause_every_s; zero speed, goal kept
+  pause_every_s: 60
+no_route_skip_s: 15   # a waypoint the planner cannot reach for this long is skipped and reported

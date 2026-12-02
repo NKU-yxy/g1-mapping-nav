@@ -1,0 +1,12 @@
+[Unit]
+Description=Voice relay for patrol announcements (UDP 127.0.0.1:47910 -> G1 TtsMaker, voice only)
+
+[Service]
+Type=simple
+ExecStartPre=/bin/bash -c 'for i in {1..60}; do if ip -4 -o addr show dev eth0 | grep -Fq "192.168.123.164/24"; then exit 0; fi; sleep 1; done; exit 1'
+ExecStart=/bin/bash @G1_ROOT@/bridge/run_voice.sh
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

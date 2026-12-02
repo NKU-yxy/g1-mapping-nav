@@ -1,0 +1,23 @@
+# Overrides on top of WK's movebase/param/costmap_params.yaml (namespace move_base).
+global_costmap:
+  # WK footprint is ~0.4 x 0.4 m; G1 arms swing wider than that.
+  footprint_padding: 0.10
+  track_unknown_space: true
+  static_layer:
+    track_unknown_space: true
+  obstacle_layer:
+    # WK also lists "3dscan" on vlp_points with frame top_laser_link, which does
+    # not exist on our robot.
+    observation_sources: 2dscan
+    # inf_is_valid: a free beam (inf) clears cells, so a person who walked away
+    # does not stay in the map as a ghost obstacle.
+    2dscan: {sensor_frame: base_link, data_type: LaserScan, topic: scan, obstacle_range: 3.0,
+             raytrace_range: 3.5, marking: true, clearing: true, min_obstacle_height: -1.0,
+             inf_is_valid: true}
+  inflation_layer:
+    # WK: 20 m (recomputed over a 40 x 40 m window every update; heavy on PC2).
+    inflation_radius: 1.0
+    cost_scaling_factor: 3.0
+GlobalPlanner:
+  allow_unknown: false
+  use_dijkstra: false   # A*: faster on large maps; paths are re-shaped by the bridge anyway

@@ -1,0 +1,24 @@
+# Stairs and steps the robot may cross (map frame, metres). Copy, measure, edit.
+# NOT USED on flat ground: there, stairs and steps are painted occupied and the bridge runs without --passages.
+# Rules:
+#  * Paint every stair/step occupied in the 2D map (pgm), so the planner never
+#    routes over it by itself; only these straight crossings go across.
+#  * a and b on FLAT ground, >= 0.5 m from the nearest riser / edge; the line
+#    a-b crosses the risers at right angles, through the middle of the stairs.
+#  * pre_m (default 1.0) before each end must also be free, flat floor: the
+#    robot lines up there.
+#  * half_width: allowed sideways drift while crossing (robot holds zero if
+#    exceeded). clear_half_width: half width of the people check on the stairs
+#    (keep it inside the handrails).
+passages:
+  - name: stairs_main        # example values
+    kind: stairs
+    a: [0.0, 0.0]            # bottom, 0.5 m before the first riser
+    b: [0.0, 2.1]            # top landing, 0.5 m after the last riser
+    half_width: 0.3
+    clear_half_width: 0.3
+  - name: step_8cm
+    kind: step
+    a: [5.0, 1.0]
+    b: [5.0, 2.0]
+    half_width: 0.3

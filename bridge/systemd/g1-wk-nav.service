@@ -1,0 +1,20 @@
+[Unit]
+Description=WK localization + static planning on the frozen patrol bundle (~/wk_maps/active)
+# User unit (linger is on, like g1-hiking-v1-direct). Moves nothing: no LocoClient, no /lowcmd.
+
+[Service]
+Type=simple
+ExecStartPre=/bin/bash -c 'for i in {1..60}; do if ip -4 -o addr show dev eth0 | grep -Fq "192.168.123.164/24"; then exit 0; fi; sleep 1; done; exit 1'
+# Refuse a bundle that is not frozen or was edited after the freeze.
+ExecStartPre=/usr/bin/python3 @G1_ROOT@/bridge/tools/route_lint.py %h/wk_maps/active --verify
+ExecStart=/bin/bash @G1_ROOT@/bridge/run_wk.sh %h/wk_maps/active/map.pcd %h/wk_maps/active/map.yaml exact_map_body_seed:=true
+# Optional: pin WK away from the Hiking author's cores once measured (N2), e.g.
+# Environment=G1_WK_CPUS=4-7
+KillSignal=SIGINT
+TimeoutStopSec=20
+Restart=on-failure
+RestartSec=10
+# No RuntimeMaxSec: on 11-27 a 2400 s limit killed the stack in the middle of a test.
+
+[Install]
+WantedBy=default.target

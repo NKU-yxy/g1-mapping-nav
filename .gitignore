@@ -1,0 +1,39 @@
+# 上游源码与编译产物
+upstream_WK/
+build/
+devel/
+logs/
+
+# 本机配置与密钥
+config.ini
+.g1_nav.env
+robot.env
+*.pem
+*_ed25519*
+id_rsa*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# 现场数据：地图、点云、日志一律不入库
+*.pcd
+*.ply
+*.pgm
+*.bin
+*.xcf
+*.bag
+*.npz
+*.jsonl
+*.log
+*.tgz
+*.zip
+map.png
+floor_survey*.csv
+wk_maps/
+!console/desktop/bundled_maps/**
+
+.DS_Store
+.idea/
+.vscode/
