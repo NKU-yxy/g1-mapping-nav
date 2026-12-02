@@ -4,6 +4,9 @@
 #   env: G1_WK_NICE (default 10), G1_WK_CPUS (taskset core list, default unset)
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$HOME/.g1_nav.env" ]]; then source "$HOME/.g1_nav.env"; fi   # see config/robot.env.example
+lidar_config="$here/config/${G1_LIDAR_MODEL:-MID360s}_config_pc2.json"
+[[ -f "$lidar_config" ]] || { echo "G1_LIDAR_MODEL must be MID360 or MID360s; missing $lidar_config" >&2; exit 2; }
 ws="${WK_WS:-$here/../upstream_WK/G1Nav2D}"
 if (( $# < 2 )); then
     echo "usage: $0 MAP_PCD MAP_YAML [roslaunch args...]"; exit 2
@@ -23,4 +26,4 @@ set -u
 # after N2 shows which cores the author runs on (ps -o psr / top).
 prefix=(nice -n "${G1_WK_NICE:-10}")
 [[ -n "${G1_WK_CPUS:-}" ]] && prefix+=(taskset -c "$G1_WK_CPUS")
-exec "${prefix[@]}" roslaunch "$here/launch/wk_hiking_nav.launch" bridge_dir:="$here" pcd_path:="$pcd" map_yaml:="$yaml" "$@"
+exec "${prefix[@]}" roslaunch "$here/launch/wk_hiking_nav.launch" bridge_dir:="$here" lidar_config:="$lidar_config" pcd_path:="$pcd" map_yaml:="$yaml" "$@"

@@ -1,9 +1,10 @@
 <launch>
  <arg name="grid_yaml" />
  <arg name="map_id"/>
+ <arg name="lidar_config"/>
  <param name="/g1_operator/map_id" type="str" value="$(arg map_id)"/>
  <param name="/g1_operator/localized_map" type="str" value="pending"/>
- <include file="$(env G1_ROOT)/bridge/launch/pc2_mid360.launch"><arg name="lidar_config" value="$(env G1_ROOT)/bridge/config/MID360s_config_pc2.json"/></include>
+ <include file="$(env G1_ROOT)/bridge/launch/pc2_mid360.launch"><arg name="lidar_config" value="$(arg lidar_config)"/></include>
  <rosparam command="load" file="$(find fastlio)/config/localize.yaml"/>
  <param name="localizer/exact_map_body_seed" value="true"/>
  <node pkg="fastlio" type="localizer_node" name="localizer_node"/>

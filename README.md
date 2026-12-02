@@ -6,6 +6,8 @@
 
 机器人用 Livox MID-360 雷达建图和定位。你在电脑上打开地图点一个目标，它规划路线、避开障碍、走过去。控制台支持 Windows 和 macOS。
 
+**硬件开箱即用，不需要任何改装。** 我们用的是 Unitree G1 EDU（29 自由度），雷达、相机、机载电脑、关节和遥控器全部是原厂配置，没有加装、更换或改动任何硬件。同款机器人只需按[安装步骤](#在机器人上安装)装好软件，并接入一个[运控](#接入运控)。
+
 ![地图控制台，图中是随仓库附带的 301 办公室实测地图](docs/images/console.png)
 
 > [!WARNING]
@@ -85,7 +87,9 @@ flowchart LR
 
 ## 在机器人上安装
 
-**需要**：G1 EDU（29 自由度）、Livox MID-360 或 MID-360S、PC2 为 Ubuntu 20.04 + ROS Noetic、已安装 PCL、Eigen 和 GTSAM。
+**硬件**：原厂 Unitree G1 EDU（29 自由度），不需要改装或加装传感器。使用机器人自带的 Livox 雷达（MID-360 或 MID-360S）和机载电脑 PC2。
+
+**软件**：PC2 为 Ubuntu 20.04 + ROS Noetic，已安装 PCL、Eigen 和 GTSAM。
 
 在 PC2 上，电机关闭时执行：
 
@@ -97,10 +101,10 @@ git clone https://github.com/NKU-yxy/g1-mapping-nav.git ~/g1-mapping-nav
 cd ~/g1-mapping-nav
 bash bridge/pc2_preflight.sh                     # 只读检查，看看缺什么
 ./scripts/install_pc2.sh                         # 下载上游、打补丁、编译
-cp config/robot.env.example ~/.g1_nav.env        # 本机路径和相机序列号，按注释修改
+cp config/robot.env.example ~/.g1_nav.env        # 本机路径、雷达型号和相机序列号，按注释修改
 ```
 
-MID-360（非 S 型号）在启动建图和定位时要加 `lidar_config:=$HOME/g1-mapping-nav/bridge/config/MID360_config_pc2.json`。
+默认雷达型号是 MID-360S。如果你的是 MID-360，把 `~/.g1_nav.env` 里的 `G1_LIDAR_MODEL` 改成 `MID360`，建图、定位和桌面控制台都会使用它。实机测试用的是 MID-360S，MID-360 的配置没有上机验证。
 
 ## 第一次跑通
 
@@ -210,14 +214,14 @@ cd .. && python3 console/tests/test_desktop.py
 
 ## 验证到什么程度
 
-2026 年 12 月，接入 Hiking in the Wild 运控，在室内平地实测，连续 25 分钟、23 个目标点：
+2026 年 12 月，使用未改装的原厂 G1 EDU（29 自由度），接入 Hiking in the Wild 运控，在室内平地实测，连续 25 分钟、23 个目标点：
 
 | 项目 | 结果 |
 |---|---|
 | 到达 | 11 个，到点误差中位数 0.15 m，最大 0.33 m |
-| 规划失败 | 6 个，多因机器人贴近障碍，起点被判为不可通行 |
-| 其他 | 6 个，重复尝试或中途打断 |
-| 定位 | 全程无跳变，ICP 修正量平均 7 mm |
+| 规划失败 | 9 个，多因机器人贴近障碍，起点被判为不可通行 |
+| 其他 | 3 个：转身反复超时、中途换了目标、走近后定位被标为可疑，各 1 个 |
+| 定位 | 没有单次超过 0.3 m 的跳变，ICP 修正量平均 7 mm。有 1 次在速度指令为零时位姿移动了约 0.3 m，触发“定位可疑”保护，机器人保持停止，原因未确认 |
 | 总行走距离 | 11.14 m |
 
 请注意：
@@ -235,7 +239,7 @@ cd .. && python3 console/tests/test_desktop.py
 |---|---|
 | **[Dailywatero/WK](https://github.com/Dailywatero/WK)** | **本项目的基础。** 定位、建图和规划使用 WK 的 G1Nav2D 工作区，启动流程和系统设计也参考了它。特别感谢 |
 | **Hiking in the Wild**：[项目页](https://project-instinct.github.io/hiking-in-the-wild)、[论文](https://arxiv.org/abs/2601.07718)、[InstinctLab](https://github.com/project-instinct/InstinctLab)、[instinct_onboard](https://github.com/project-instinct/instinct_onboard) | 实机测试接入的运控，由 Project Instinct 团队开发 |
-| [hku-mars/FAST_LIO](https://github.com/hku-mars/FAST_LIO)、[liangheming/FASTLIO2_SAM_LC](https://github.com/liangheming/FASTLIO2_SAM_LC) | 激光惯性定位，包含在 WK 中，我们对它打了补丁 |
+| [hku-mars/FAST_LIO](https://github.com/hku-mars/FAST_LIO)、[ikd-Tree](https://github.com/hku-mars/ikd-Tree)、[IKFoM](https://github.com/hku-mars/IKFoM)、[liangheming/FASTLIO2_SAM_LC](https://github.com/liangheming/FASTLIO2_SAM_LC) | 激光惯性定位，包含在 WK 中，我们对它打了补丁 |
 | [Livox-SDK2](https://github.com/Livox-SDK/Livox-SDK2)、[livox_ros_driver2](https://github.com/Livox-SDK/livox_ros_driver2) | 雷达 SDK 和驱动 |
 | [pointcloud_to_laserscan](https://github.com/ros-perception/pointcloud_to_laserscan)、[ROS navigation](https://github.com/ros-planning/navigation) | 点云转激光扫描、路径规划 |
 

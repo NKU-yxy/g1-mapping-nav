@@ -69,11 +69,13 @@ if grep -Eq '^/(localizer_node|map_server|move_base|static_planner|wk_hiking_bri
     echo '旧地图节点仍在运行。关闭旧预览和导航桥，待其退出后再连接导入的地图。'; exit 1
 fi
 if ! grep -Fxq /localizer_node <<<"$nodes"; then
+    lidar_config="$G1_ROOT/bridge/config/${G1_LIDAR_MODEL:-MID360s}_config_pc2.json"
+    [[ -f "$lidar_config" ]] || { echo "G1_LIDAR_MODEL 只能是 MID360 或 MID360s，找不到 $lidar_config" >&2; exit 1; }
     if pgrep -f '[l]ivox_ros_driver2_node' >/dev/null; then
         echo '检测到机载已有其他 ROS 会话正在占用 Mid-360 雷达（如 wk_hiking_nav），请先停止旧进程再连接预览' >&2
         exit 1
     fi
-    roslaunch -p 11396 "$PWD/preview.launch" "grid_yaml:=$grid_yaml" "map_id:=$G1_MAP_ID" >preview.log 2>&1 & children+=($!)
+    roslaunch -p 11396 "$PWD/preview.launch" "grid_yaml:=$grid_yaml" "map_id:=$G1_MAP_ID" "lidar_config:=$lidar_config" >preview.log 2>&1 & children+=($!)
 fi
 for i in {1..45}; do rosservice type /static_planner/planner/make_plan >/dev/null 2>&1 && break; sleep .35; done
 if ! rosservice type /move_base/make_plan >/dev/null 2>&1; then

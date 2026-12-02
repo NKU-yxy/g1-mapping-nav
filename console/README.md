@@ -80,5 +80,6 @@ python3 console/desktop/g1.py check      # Windows 用 py
 | Host key verification failed | 先手动 `ssh unitree@192.168.123.164` 一次，确认指纹 |
 | 连接超时 | 检查网线和网段；电脑有多块网卡时在 `config.ini` 填 `bind_address` |
 | 其他 ROS 会话正在占用雷达 | 停掉机器人上的 `start_wk.sh` 或建图程序 |
+| 雷达没有数据 | 检查机器人 `~/.g1_nav.env` 里的 `G1_LIDAR_MODEL` 是否与雷达型号一致 |
 | 没有深度画面 | 在机器人的 `~/.g1_nav.env` 设置 `G1_DEPTH_SERIAL`，不影响导航 |
 | 某个 .sh 是 Windows 换行 | 用 `git clone` 重新获取仓库，不要用编辑器转换换行符 |
