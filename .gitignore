@@ -32,7 +32,9 @@ __pycache__/
 map.png
 floor_survey*.csv
 wk_maps/
+# 例外：公开的 301 地图
 !console/desktop/bundled_maps/**
+!maps/room_301/**
 
 .DS_Store
 .idea/

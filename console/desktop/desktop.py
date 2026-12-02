@@ -130,8 +130,6 @@ class ConsoleMaps:
     def connect(self,ident):
         with self.switch_lock:
             self.check_id(ident)
-            if self.library.is_sample(ident):
-                raise ValueError('这是虚构的示例地图，只能离线查看。请先导入机器人所在场地的地图')
             if self.session and not self.session.closed:
                 try:
                     self.check_state(self.session)

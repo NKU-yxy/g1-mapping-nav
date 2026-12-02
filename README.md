@@ -6,7 +6,7 @@
 
 机器人用 Livox MID-360 雷达建图和定位。你在电脑上打开地图点一个目标，它规划路线、避开障碍、走过去。控制台支持 Windows 和 macOS。
 
-![地图控制台，图中是随仓库附带的虚构示例地图](docs/images/console.png)
+![地图控制台，图中是随仓库附带的 301 办公室实测地图](docs/images/console.png)
 
 > [!WARNING]
 > 这是会让 35 kg 级人形机器人移动的代码。首次上机请使用保护架，旁边必须有人拿着遥控器随时可以断电。软件里的“停止”只是请求零速，**不是急停**。
@@ -21,10 +21,10 @@
 ```bash
 git clone https://github.com/NKU-yxy/g1-mapping-nav.git
 cd g1-mapping-nav/bridge/tools
-python3 mock_rosbridge.py        # Windows 用 py mock_rosbridge.py
+python3 mock_rosbridge.py --map ../../maps/room_301/map.yaml        # Windows 把 python3 换成 py
 ```
 
-打开 <http://localhost:8000>，在地图上点一下，再点“发送目标”。走长路时会有一个模拟的人挡在路上，可以看到它停下、等待，然后继续。
+这里用的是我们实测建的 [301 办公室地图](maps/room_301/)。打开 <http://localhost:8000>，在地图上点一下，再点“发送目标”。走长路时会有一个模拟的人挡在路上，可以看到它停下、等待，然后继续。
 
 ![网页端和仿真](docs/images/web.png)
 
@@ -157,7 +157,7 @@ python3 bridge/tools/relocalize_saved_pose.py ~/wk_maps/my_room
 | 允许导航 | `02_打开导航桥.cmd` | `02_打开导航桥.command` |
 | 停止 | `03_停止导航.cmd` | `03_停止导航.command` |
 
-不连机器人也能打开预览、导入和查看地图。连接机器人前要配置一次 SSH 密钥，步骤在 [console/README.md](console/README.md)。
+不连机器人也能打开预览、导入和查看地图。第一次打开显示的是 301 办公室地图，它只适用于那个房间，**在你自己的场地导航要先重新建图并导入**。连接机器人前要配置一次 SSH 密钥，步骤在 [console/README.md](console/README.md)。
 
 > 控制台和上一节的 `start_wk.sh` 都要独占雷达，**二选一，不要同时运行**。
 

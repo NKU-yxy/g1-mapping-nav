@@ -74,6 +74,14 @@ class NavSimTests(unittest.TestCase):
         self.assertGreaterEqual(whys.count("blocked_forward") / 20.0, 12.0)   # most of the 20 s
         self.assertEqual(sim.nav.detours, 0)
 
+    def test_default_start_is_inside_the_mapped_room(self):
+        # The published map has a wide unknown margin around the room.
+        grid = Grid(str(Path(__file__).resolve().parents[2] / "maps" / "room_301" / "map.yaml"))
+        sim = SimBridge(grid)
+        i = grid.cell(sim.x, sim.y)
+        self.assertFalse(grid.unknown[i] or grid.occ[i])
+        self.assertTrue(grid.plan((sim.x, sim.y), (0.0, 0.0)))
+
     def test_goal_closer_than_the_stop_zone_to_a_rack_is_not_reached(self):
         # KNOWN LIMIT: 0.29 m from the end of a rack row, approached head-on, the
         # 0.6 m stop zone sees the rack and holds zero for good (blocked_long).

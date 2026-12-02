@@ -95,7 +95,7 @@ class MapLibrary:
     def metadata(self, ident):
         info=json.loads((self.directory(ident)/'map.json').read_text(encoding='utf-8'))
         ox,oy,yaw=info['origin']
-        return dict(info,id=ident,grid=[ox,oy,info['resolution'],info['width'],info['height'],yaw])
+        return dict(info,id=ident,bundled=self.is_bundled(ident),grid=[ox,oy,info['resolution'],info['width'],info['height'],yaw])
 
     def listing(self):
         ids={p.name for base in (self.maps,self.bundled) if base.is_dir()
@@ -110,10 +110,10 @@ class MapLibrary:
                 return ident
             except ValueError: pass      # selected map was deleted, or comes from an older version
         maps=self.listing()
-        if not maps: raise ValueError('地图库是空的，缺少 bundled_maps 示例地图')
-        return next((m['id'] for m in maps if self.is_sample(m['id'])),maps[0]['id'])
+        if not maps: raise ValueError('地图库是空的，缺少 bundled_maps 自带地图')
+        return next((m['id'] for m in maps if m['bundled']),maps[0]['id'])
 
-    def is_sample(self, ident):
+    def is_bundled(self, ident):
         return self.directory(ident).parent==self.bundled
 
     def select(self, ident):

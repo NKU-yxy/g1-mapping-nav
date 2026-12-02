@@ -109,6 +109,8 @@ def parse_yaml(text):
 class Grid(object):
     """map_server semantics: occupied if occupancy probability > occupied_thresh."""
 
+    unknown = None
+
     def __init__(self, yaml_path=None):
         if yaml_path is None:          # Grid.from_rects fills it in
             return
@@ -119,10 +121,13 @@ class Grid(object):
         w, h, maxval, px = parse_pgm(open(image, "rb").read())
         negate = int(meta.get("negate", 0)) == 1
         occ_t = float(meta.get("occupied_thresh", 0.65))
+        free_t = float(meta.get("free_thresh", 0.196))
         occ = bytearray(w * h)
+        self.unknown = bytearray(w * h)        # only keeps the default start inside the mapped area
         for i, v in enumerate(px):
             p = v / maxval if negate else (maxval - v) / maxval
             occ[i] = 1 if p > occ_t else 0
+            self.unknown[i] = 1 if free_t <= p <= occ_t else 0
         self._setup(w, h, float(meta["resolution"]), float(meta["origin"][0]), float(meta["origin"][1]), occ)
 
     @classmethod
@@ -381,9 +386,9 @@ class SimBridge(object):
         self.offers = []                     # (time, offer) of every live plan
 
     def _default_start(self):
-        # first free cell with 0.6 m clearance, scanning from the lower left
+        # first known-free cell with 0.6 m clearance, scanning from the lower left
         for i in sorted(range(len(self.grid.dist)), key=lambda k: (-(k // self.grid.w), k % self.grid.w)):
-            if self.grid.dist[i] >= 0.6:
+            if self.grid.dist[i] >= 0.6 and not (self.grid.unknown and self.grid.unknown[i]):
                 x, y = self.grid.centre(i)
                 return (x, y, 0.0)
         raise ValueError("map has no free space")

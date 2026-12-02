@@ -1,0 +1,40 @@
+{
+  "name": "301 办公室",
+  "origin": [
+    -3.2,
+    -3.8,
+    0.0
+  ],
+  "resolution": 0.05,
+  "width": 207,
+  "height": 180,
+  "bounds": [
+    [
+      -2.897463321685791,
+      -3.4748895168304443,
+      -1.2298411130905151
+    ],
+    [
+      6.826784133911133,
+      4.884068489074707,
+      1.5830965042114258
+    ]
+  ],
+  "points": 72161,
+  "dropped_nonfinite": 0,
+  "preview_points": 59389,
+  "preview_format": "f32_xyz_m",
+  "nav_origin": [
+    -3.2,
+    -3.8,
+    0.0
+  ],
+  "sha256": {
+    "map.pcd": "7de8d6cca410422c4f213db86e7c0df136a0a01f57231e418f93ad5f1c442005",
+    "map.png": "4aaad55361a795aa824d663991eae0361f548058c1d9cb992d3f8d3ec4ff65ac",
+    "map3d.bin": "a630dc1d9a826ef636cf1a33a2e622a0fd234ea867c9bacdda1f1f4923eb10ca",
+    "nav_occupancy.yaml": "369b1c0a908ca2bd6f59a7486c4ea2a26e97d62262f826f870754f49ae8f7e11",
+    "occupancy.png": "e936f2586434f0487ad778d3f3223f14eb5c195c5811a2d5396c7d8e84634556",
+    "occupancy.yaml": "369b1c0a908ca2bd6f59a7486c4ea2a26e97d62262f826f870754f49ae8f7e11"
+  }
+}

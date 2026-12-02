@@ -2,5 +2,6 @@
 *.cmd text eol=crlf
 *.png binary
 *.pcd binary
+*.pgm binary
 *.bin binary
 *.patch -text

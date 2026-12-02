@@ -336,7 +336,9 @@ E('activateMap').onclick=async()=>{
  catch(err){E('mapFeedback').textContent=err.message;switching=false;mapButtons()}
 };
 E('connectMap').onclick=async()=>{
- if(E('connectMap').disabled)return;working=true;mapButtons();E('mapFeedback').textContent='正在连接机器人预览…';
+ if(E('connectMap').disabled)return;
+ if(selectedMap()?.bundled&&!confirm('「'+selectedMap().name+'」是仓库自带的地图，只适用于采集它的那个房间。机器人现在就在那里吗？\n\n不在的话请点“取消”，先导入你自己场地的地图。'))return;
+ working=true;mapButtons();E('mapFeedback').textContent='正在连接机器人预览…';
  try{const result=await mapAction('/maps/connect',{id:activeId});E('mapFeedback').textContent=result.message||'已打开机器人预览。'}
  catch(err){E('mapFeedback').textContent=err.message}finally{working=false;mapButtons()}
 };

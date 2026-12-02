@@ -13,14 +13,15 @@ import urllib.error
 import urllib.request
 
 DESKTOP = Path(__file__).resolve().parents[1]/'desktop'
+ROOM = Path(__file__).resolve().parents[2]/'maps/room_301'
 sys.path.insert(0, str(DESKTOP))
 
 import g1  # noqa: E402
-import make_sample_map  # noqa: E402
 import payload  # noqa: E402
 import pc2_connection as pc2  # noqa: E402
 import settings  # noqa: E402
 from map_library import MapLibrary  # noqa: E402
+from PIL import Image  # noqa: E402
 
 URL = 'http://127.0.0.1:18768'
 
@@ -94,12 +95,21 @@ class MapLibraryTests(unittest.TestCase):
     def test_import_twice_and_unknown_selection(self):
         with tempfile.TemporaryDirectory() as tmp:
             library = MapLibrary(DESKTOP, Path(tmp))
-            sample = library.active()
-            self.assertTrue(library.is_sample(sample))
-            first = make_sample_map.build(MapLibrary(Path(tmp)/'none', Path(tmp)/'b'))
-            self.assertEqual(first, make_sample_map.build(MapLibrary(Path(tmp)/'none', Path(tmp)/'b')))
+            bundled = library.active()
+            self.assertTrue(library.metadata(bundled)['bundled'])
+            other = MapLibrary(Path(tmp)/'none', Path(tmp)/'b')
+            files = dict(cloud=ROOM/'map.pcd', yaml=ROOM/'map.yaml', image=ROOM/'map.pgm', name='301 办公室')
+            first = other.add(files)
+            self.assertEqual(first['id'], other.add(files)['id'])
+            self.assertFalse(first['bundled'])
+            # Same map as the bundled package. Compare pixels: PNG bytes depend on the Pillow version.
+            a, b = other.directory(first['id']), library.directory(bundled)
+            for name in ('map3d.bin', 'map.pcd'):
+                self.assertEqual((a/name).read_bytes(), (b/name).read_bytes())
+            with Image.open(a/'occupancy.png') as x, Image.open(b/'occupancy.png') as y:
+                self.assertEqual(x.tobytes(), y.tobytes())
             library.selection.write_text(json.dumps({'id': 'corridor'}))
-            self.assertEqual(library.active(), sample)
+            self.assertEqual(library.active(), bundled)
 
 
 class ServerTests(unittest.TestCase):
@@ -137,8 +147,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(len(self.get('/map3d.bin')) % 12, 0)
         self.assertGreater(len(self.get('/cloud3d.js')), 1000)
         self.assertFalse(json.loads(self.get('/state'))['connected'])
-        code, text = self.post('/maps/connect', {'id': ident})
-        self.assertEqual((code, '示例地图' in json.loads(text)['error']), (400, True))
+        self.assertTrue(json.loads(self.get('/maps'))['maps'][0]['bundled'])
         self.assertEqual(self.post('/start', {'map_id': ident})[0], 400)
         self.assertEqual(self.post('/stop', {}, Origin='http://evil.example')[0], 403)
 
