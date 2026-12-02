@@ -21,7 +21,7 @@ sys.path[:0] = [str(HERE), str(HERE / "tools")]
 from hiking_nav_core import HealthMonitor  # noqa: E402
 from nav_sim import Box, Grid, SimBridge, VirtualClock, run_virtual  # noqa: E402
 
-# The motion controller is a separate, closed component. Set G1_AUTHOR_RUNTIME to its runtime
+# The motion controller is a separate program. Set G1_AUTHOR_RUNTIME to its runtime
 # directory to run the cross-repo contract test (skipped otherwise).
 AUTHOR_RUNTIME = Path(os.environ.get("G1_AUTHOR_RUNTIME") or "/nonexistent")
 OK = dict(pose_age=0.05, scan_age=0.1, path_age=1.0, reloc_ok=True, reloc_age=0.5)

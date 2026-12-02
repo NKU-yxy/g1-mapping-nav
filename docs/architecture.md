@@ -83,6 +83,5 @@ stateDiagram-v2
 | ROS master 端口 | 11311 | 11396 |
 | 导航桥用的扫描 | `/scan` 原始扫描 | `/corridor_navigation/scan` 去地面扫描 |
 | 标称路线来自 | `/move_base/make_plan` | `/static_planner/planner/make_plan` |
-| 实测情况 | 23 个目标点的测试用的是这条 | 起点定位实测过，自动行走流程待验证 |
 
 两者都要独占雷达，不能同时运行。

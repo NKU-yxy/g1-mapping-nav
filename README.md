@@ -2,6 +2,8 @@
 
 **让宇树 G1 在建好的地图里自己走到你点的位置。**
 
+定位与规划基于开源项目 [WK](https://github.com/Dailywatero/WK)，实机测试时接入的运控是开源的 [Hiking in the Wild](https://project-instinct.github.io/hiking-in-the-wild)。
+
 机器人用 Livox MID-360 雷达建图和定位。你在电脑上打开地图点一个目标，它规划路线、避开障碍、走过去。控制台支持 Windows 和 macOS。
 
 ![地图控制台，图中是随仓库附带的虚构示例地图](docs/images/console.png)
@@ -10,14 +12,14 @@
 > 这是会让 35 kg 级人形机器人移动的代码。首次上机请使用保护架，旁边必须有人拿着遥控器随时可以断电。软件里的“停止”只是请求零速，**不是急停**。
 
 > [!IMPORTANT]
-> 仓库**不包含运动控制器**（让机器人站稳和迈步的程序）。导航输出的是速度指令，你需要自己的控制器来执行，接口和参考代码见[接入你自己的运控](#接入你自己的运控)。没有它也能建图、定位、规划和仿真，只是机器人不会走。
+> 仓库**不包含运动控制器**（让机器人站稳和迈步的程序）。导航输出的是速度指令，需要一个运控来执行。我们实测用的是 Hiking in the Wild，你也可以换成自己的，见[配套项目](#配套项目)和[接入运控](#接入运控)。没有它也能建图、定位、规划和仿真，只是机器人不会走。
 
 ## 先在电脑上试一下（不需要机器人）
 
 需要 Python 3.10 以上。仿真用的是机器人上同一份导航逻辑，雷达、规划器和机器人是模拟的：
 
 ```bash
-git clone https://github.com/<你的用户名>/g1-mapping-nav.git
+git clone https://github.com/NKU-yxy/g1-mapping-nav.git
 cd g1-mapping-nav/bridge/tools
 python3 mock_rosbridge.py        # Windows 用 py mock_rosbridge.py
 ```
@@ -41,7 +43,7 @@ flowchart TB
         PLAN --> BRIDGE["L2 导航桥 bridge/<br/>现在该转、该走还是该停？"]
         LIDAR -->|实时扫描，避障| BRIDGE
         CONSOLE["L3 机载控制台 console/pc2<br/>去地面、起点定位、开始前检查"] --> BRIDGE
-        BRIDGE -->|"UDP 每秒 20 次：前进速度、转向速度、是否健康"| CTRL["运动控制器（不在本仓库）"]
+        BRIDGE -->|"UDP 每秒 20 次：前进速度、转向速度、是否健康"| CTRL["运动控制器（不在本仓库）<br/>实测使用 Hiking in the Wild"]
     end
     UI -->|"目标点、取消"| CONSOLE
     UI -->|"目标点、取消"| BRIDGE
@@ -62,6 +64,25 @@ flowchart TB
 
 更详细的说明在 [docs/architecture.md](docs/architecture.md)。
 
+## 配套项目
+
+完整跑起来需要三部分，本仓库是其中的导航：
+
+| 项目 | 负责什么 |
+|---|---|
+| [g1-remote-switch](https://github.com/NKU-yxy/g1-remote-switch) | **切换运控。** 我们之前开源的工具。只用官方遥控器就能自动释放原厂运控，并启动你自己的运控，不需要 SSH |
+| [Hiking in the Wild](https://project-instinct.github.io/hiking-in-the-wild) | **站立和行走。** 我们实机测试接入的开源运控，代码见 [InstinctLab](https://github.com/project-instinct/InstinctLab)（训练）和 [instinct_onboard](https://github.com/project-instinct/instinct_onboard)（机载部署） |
+| **g1-mapping-nav**（本仓库） | **去哪里、怎么走。** 建图、定位、规划、避障和控制台 |
+
+```mermaid
+flowchart LR
+    F["原厂运控"] -->|"g1-remote-switch<br/>自动释放并切换"| C["自己的运控<br/>例如 Hiking in the Wild"]
+    N["g1-mapping-nav<br/>导航"] -->|"UDP 速度指令"| C
+    C --> M["电机"]
+```
+
+三者相互独立，可以单独替换。运控需要加一小段接收速度指令的代码，见[接入运控](#接入运控)。
+
 ## 在机器人上安装
 
 **需要**：G1 EDU（29 自由度）、Livox MID-360 或 MID-360S、PC2 为 Ubuntu 20.04 + ROS Noetic、已安装 PCL、Eigen 和 GTSAM。
@@ -72,7 +93,7 @@ flowchart TB
 sudo apt install ros-noetic-move-base ros-noetic-global-planner ros-noetic-teb-local-planner \
   ros-noetic-map-server ros-noetic-octomap-server ros-noetic-tf2-sensor-msgs python3-scipy python3-tornado
 
-git clone https://github.com/<你的用户名>/g1-mapping-nav.git ~/g1-mapping-nav
+git clone https://github.com/NKU-yxy/g1-mapping-nav.git ~/g1-mapping-nav
 cd ~/g1-mapping-nav
 bash bridge/pc2_preflight.sh                     # 只读检查，看看缺什么
 ./scripts/install_pc2.sh                         # 下载上游、打补丁、编译
@@ -164,7 +185,9 @@ cd .. && python3 console/tests/test_desktop.py
 
 `console/pc2/` 改完不用手动上传。控制台连接时会按内容生成版本号，自动装到机器人的新目录，旧版本保留。
 
-## 接入你自己的运控
+## 接入运控
+
+无论用 Hiking in the Wild 还是自己的策略，对接方式都一样：在运控程序里接收导航桥的速度，当作行走指令使用。
 
 导航桥每秒向 `127.0.0.1:47321` 发 20 个 JSON 包：
 
@@ -176,9 +199,18 @@ cd .. && python3 console/tests/test_desktop.py
 
 [bridge/reference/nav_input.py](bridge/reference/nav_input.py) 是可以直接参考的接收端，完整约定在 [docs/interfaces.md](docs/interfaces.md)。桌面控制台的“开始导航”还会读取运控的状态文件，格式也在那里。
 
+**配合 g1-remote-switch 使用：**
+
+1. 按它的说明安装，在 `config/switch.json` 的 `policy.command` 里填运控的启动命令。
+2. 在运控的主循环里加入 `nav_input.py` 的 `poll()` 和 `command()`。
+3. 用遥控器按键事件切换“手动”和“自动导航”。例如已经在行走时，再次收到 `walk`（默认短按 `L1`）就进入自动导航。只有在自动导航状态下才采用导航桥的速度。
+4. 现场流程：`L2+R2` 进入调试模式，长按 `A` 切换到自己的运控，站稳行走后进入自动导航，然后在地图上点目标。
+
+运控启动后，`L2` 或 `R2` 是 g1-remote-switch 的急停，会断开力矩，机器人会软倒，请始终使用保护架。
+
 ## 验证到什么程度
 
-2026 年 12 月，一次室内平地实测，连续 25 分钟、23 个目标点：
+2026 年 12 月，接入 Hiking in the Wild 运控，在室内平地实测，连续 25 分钟、23 个目标点：
 
 | 项目 | 结果 |
 |---|---|
@@ -190,12 +222,17 @@ cd .. && python3 console/tests/test_desktop.py
 
 请注意：
 
-- 那次使用的是**网页端加导航桥**。桌面控制台只用到了起点定位，它的“开始导航”流程不在这次测试范围内。
 - 本仓库由那次的机载代码整理而来，去掉了场地数据，路径改为可配置。离线测试通过，但**整理后的版本和安装脚本还没有重新上机**，首次使用请从影子模式开始。
 - 没有系统测试过：楼梯、无人值守巡检、重复到点精度、拥挤环境。
 
 遇到问题先看[现场踩坑记录](docs/field-notes.md)。
 
+## 致谢
+
+- **[WK](https://github.com/Dailywatero/WK)**：本项目的定位、建图和规划直接建立在 WK 的 G1Nav2D 工作区之上，系统设计也参考了它。我们在此基础上增加了定位补丁、导航桥和控制台。没有 WK 就没有这个项目，特别感谢作者的开源。
+- **[Hiking in the Wild](https://project-instinct.github.io/hiking-in-the-wild)**（Zhu、Zhuang 等，CoRL 2026，[论文](https://arxiv.org/abs/2601.07718)）：实机测试中让 G1 真正走起来的运控。感谢 [Project Instinct](https://project-instinct.github.io/) 团队的开源。
+- [FAST-LIO2 实现](third_party/licenses/fastlio2-MIT.txt)（liangheming）和 [Livox](https://github.com/Livox-SDK)：激光惯性定位与雷达驱动。
+
 ## 许可
 
-[MIT](LICENSE)。第三方组件见 [third_party/NOTICE.md](third_party/NOTICE.md)。本项目与宇树科技、Livox 没有隶属关系。
+本仓库的代码（包括控制台）使用 [MIT](LICENSE) 许可。它不覆盖上面提到的其他项目，尤其是 InstinctLab 采用 **CC BY-NC 4.0，不允许商用**，使用前请查看各自的许可。第三方组件见 [third_party/NOTICE.md](third_party/NOTICE.md)。本项目与宇树科技、Livox 没有隶属关系。

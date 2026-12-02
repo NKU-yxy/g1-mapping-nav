@@ -1,6 +1,6 @@
 """Reference receiver for the bridge's velocity stream (docs/interfaces.md, "UDP").
 
-The real motion controller is a separate, closed component. This file is an
+The motion controller is a separate program, not part of this repository. This file is an
 independent implementation of the documented wire format. It is what the offline
 tests use, and a starting point if you want to drive your own controller:
 

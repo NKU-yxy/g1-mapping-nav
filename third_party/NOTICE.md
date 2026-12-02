@@ -11,4 +11,6 @@
 | ROS Noetic、move_base、global_planner、NumPy、SciPy、Pillow、PyYAML、Tornado、OpenCV、GStreamer | 运行依赖 | 无 |
 | Unitree SDK | 语音播报 | 只有调用，没有 SDK 代码 |
 
-运动控制器（让机器人站立和行走的程序）及其策略权重不属于本项目，也不包含在内。
+运动控制器及其策略权重不包含在本仓库内。实机测试使用的是开源的
+[Hiking in the Wild](https://project-instinct.github.io/hiking-in-the-wild)，其训练代码
+[InstinctLab](https://github.com/project-instinct/InstinctLab) 采用 CC BY-NC 4.0（不允许商用）。
